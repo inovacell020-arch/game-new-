@@ -8,6 +8,8 @@ export interface WeaponConfig {
   fireInterval: number;
   /** segundos de recarga */
   reloadTime: number;
+  /** false = semiautomática: um tiro por aperto do gatilho */
+  automatic?: boolean;
 }
 
 export class WeaponState {
@@ -17,6 +19,8 @@ export class WeaponState {
   private cooldown = 0;
   private reloadLeft = 0;
   private held = false;
+  /** semiautomática: já atirou neste aperto */
+  private spent = false;
 
   constructor(readonly cfg: WeaponConfig) {
     this.ammo = cfg.magSize;
@@ -44,8 +48,10 @@ export class WeaponState {
       this.cooldown = 0;
       return 0;
     }
-    if (!this.trigger) { this.held = false; this.cooldown = Math.max(0, this.cooldown - dt); return 0; }
+    if (!this.trigger) { this.held = false; this.spent = false; this.cooldown = Math.max(0, this.cooldown - dt); return 0; }
     if (!this.held) { this.held = true; this.cooldown = Math.max(0, this.cooldown); }
+    const semi = this.cfg.automatic === false;
+    if (semi && this.spent) { this.cooldown = Math.max(0, this.cooldown - dt); return 0; }
     // tiros acontecem nos instantes cooldown, cooldown+intervalo, ... dentro deste quadro:
     // a cadência não depende do FPS
     let shots = 0;
@@ -53,6 +59,7 @@ export class WeaponState {
       if (this.ammo === 0) { this.reload(); break; }
       this.ammo--; shots++;
       this.cooldown += this.cfg.fireInterval;
+      if (semi) { this.spent = true; break; }
     }
     this.cooldown = Math.max(0, this.cooldown - dt);
     return shots;

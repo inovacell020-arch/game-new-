@@ -80,3 +80,26 @@ describe('WeaponState', () => {
     expect(w.reloading).toBe(false);
   });
 });
+
+describe('Semiautomática', () => {
+  const pistol = () => new WeaponState({ magSize: 15, reserve: 30, fireInterval: 0.14, reloadTime: 1, automatic: false });
+
+  it('segurar o gatilho dá um tiro só', () => {
+    const w = pistol();
+    w.trigger = true;
+    let shots = 0;
+    for (let i = 0; i < 120; i++) shots += w.update(1 / 60);
+    expect(shots).toBe(1);
+  });
+
+  it('soltar e apertar de novo atira, respeitando a cadência mínima', () => {
+    const w = pistol();
+    let shots = 0;
+    for (let i = 0; i < 10; i++) {
+      w.trigger = true; shots += w.update(0.02);
+      w.trigger = false; w.update(0.02);
+    }
+    // 10 apertos em 0,4 s, cadência 0,14 s → no máximo 3 tiros
+    expect(shots).toBe(3);
+  });
+});
