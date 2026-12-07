@@ -93,6 +93,42 @@ export function concrete(seed = 1): PBRMaps {
   });
 }
 
+/** Piso de placas de concreto 2 x 2 m (4 placas por textura), com juntas e manchas. */
+export function pavers(seed = 41): PBRMaps {
+  const n = fbm(seed, 8, 5), stain = fbm(seed + 13, 2, 4), grit = makeNoise(seed + 5, 256);
+  const slab = (u: number, v: number) => Math.floor(u * 2) + Math.floor(v * 2) * 2;
+  return build({
+    size: 512, normalStrength: 5,
+    height: (u, v) => {
+      const fu = (u * 2) % 1, fv = (v * 2) % 1;
+      const seam = Math.min(fu, 1 - fu, fv, 1 - fv) < 0.012 ? 0 : 1;
+      return seam * (0.7 + n(u, v) * 0.2 + grit(u * 256, v * 256) * 0.1);
+    },
+    color: (u, v, h) => {
+      if (h < 0.1) return [70, 68, 64];
+      const k = 0.9 + ((slab(u, v) * 37) % 7) / 60 + n(u, v) * 0.12 - Math.max(0, stain(u, v) - 0.55) * 0.7;
+      return tint([122, 118, 110], k);
+    },
+    rough: (_u, _v, h) => (h < 0.1 ? 1 : 0.82 + h * 0.1),
+  });
+}
+
+/** Sombra de contato suave (retângulo com borda esfumada), canal verde = alfa. */
+export function softRect(size = 64): THREE.DataTexture {
+  const d = new Uint8ClampedArray(size * size * 4);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const ex = Math.min(x, size - 1 - x) / (size * 0.5), ey = Math.min(y, size - 1 - y) / (size * 0.5);
+    const e = Math.min(ex, ey);
+    const a = Math.min(1, e / 0.45);
+    const i = (y * size + x) * 4;
+    d[i] = d[i + 1] = d[i + 2] = a * a * (3 - 2 * a) * 255; d[i + 3] = 255;
+  }
+  const t = new THREE.DataTexture(d, size, size, THREE.RGBAFormat);
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
+}
+
 export function asphalt(seed = 7): PBRMaps {
   const n = fbm(seed, 8, 5), grit = makeNoise(seed + 3, 256), patch = fbm(seed + 77, 2, 3);
   return build({

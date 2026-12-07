@@ -52,14 +52,16 @@ export function buildLevel(): Level {
     roof: pbr(T.corrugated(9), { color: 0x8d949a, metalness: 0.6 }),
     metal: new THREE.MeshStandardMaterial({ color: 0x2b2f33, metalness: 0.8, roughness: 0.45 }),
     paint: new THREE.MeshStandardMaterial({ color: 0xd9a92b, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2 }),
+    glass: new THREE.MeshStandardMaterial({ color: 0x1b2a36, metalness: 0.9, roughness: 0.08 }),
+    trim: new THREE.MeshStandardMaterial({ color: 0x8a1f1f, roughness: 0.6 }),
     lamp: new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xffd9a0, emissiveIntensity: 9 }),
     strip: new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xcfe6ff, emissiveIntensity: 7 }),
     barrelBlue: new THREE.MeshStandardMaterial({ color: 0x1f4d7a, metalness: 0.5, roughness: 0.5 }),
     barrelRed: new THREE.MeshStandardMaterial({ color: 0x8a2a1c, metalness: 0.5, roughness: 0.55 }),
   };
-  const asph = T.asphalt();
-  for (const t of [asph.map, asph.normalMap, asph.roughnessMap]) t.repeat.set(20, 20);
-  const groundMat = pbr(asph);
+  const floor = T.pavers();
+  for (const t of [floor.map, floor.normalMap, floor.roughnessMap]) t.repeat.set(90 / 4, 90 / 4);
+  const groundMat = pbr(floor);
 
   const parts = new Map<THREE.Material, THREE.BufferGeometry[]>();
   const push = (m: THREE.Material, g: THREE.BufferGeometry) => { if (!parts.has(m)) parts.set(m, []); parts.get(m)!.push(g); };
@@ -110,6 +112,12 @@ export function buildLevel(): Level {
     box(x, 2.8, wz, t, H - 2.8, 2.4, mats.blocks, 2.5);
   }
   box(wx, H, wz, W + 1.2, 0.25, D + 1.2, mats.roof, 4);
+  // faixa de janelas e barrado vermelho (identidade do armazém)
+  for (const sx of [-1, 1]) for (const z of [wz - 5.5, wz + 5.5]) box(wx + sx * (W / 2 + 0.21), 4.6, z, 0.04, 1.1, 3.2, mats.glass, 1, false);
+  for (let i = -8; i <= 8; i += 4) box(wx + i, 4.6, zN - 0.21, 3.2, 1.1, 0.04, mats.glass, 1, false);
+  box(wx, H - 0.5, zS + 0.22, W + 0.2, 0.5, 0.04, mats.trim, 1, false);
+  box(wx, H - 0.5, zN - 0.22, W + 0.2, 0.5, 0.04, mats.trim, 1, false);
+  for (const sx of [-1, 1]) box(wx + sx * (W / 2 + 0.22), H - 0.5, wz, 0.04, 0.5, D + 0.2, mats.trim, 1, false);
   // vigas e luminárias internas
   for (let i = -8; i <= 8; i += 4) {
     box(wx + i, H - 0.6, wz, 0.3, 0.5, D - 0.4, mats.metal, 2, false);
@@ -161,7 +169,7 @@ export function buildLevel(): Level {
     const merged = mergeGeometries(geos.map((g) => g.index ? g.toNonIndexed() : g));
     geos.forEach((g) => g.dispose());
     const mesh = new THREE.Mesh(merged, m);
-    const emissive = m === mats.lamp || m === mats.strip || m === mats.paint;
+    const emissive = m === mats.lamp || m === mats.strip || m === mats.paint || m === mats.glass || m === mats.trim;
     mesh.castShadow = !emissive; mesh.receiveShadow = true;
     root.add(mesh); shootables.push(mesh);
   }
@@ -201,7 +209,23 @@ export function buildLevel(): Level {
     p.position.set(x, H - 1.2, wz); root.add(p);
   }
 
-  const materials = [...Object.values(mats), groundMat, cMat];
+  // --- Sombras de contato: mancha escura suave na base de tudo que toca o chão.
+  // Dá "peso" aos objetos sem o custo da oclusão de ambiente em tempo real.
+  const blobs: THREE.BufferGeometry[] = [];
+  const sz = new THREE.Vector3(), ct = new THREE.Vector3();
+  for (const c of colliders) {
+    if (c.min.y > 0.05) continue;
+    c.getSize(sz); c.getCenter(ct);
+    const g = new THREE.PlaneGeometry(sz.x + 1.1, sz.z + 1.1).rotateX(-Math.PI / 2);
+    g.translate(ct.x, 0.006, ct.z); blobs.push(g);
+  }
+  const blobMat = new THREE.MeshBasicMaterial({ color: 0x000000, alphaMap: T.softRect(), transparent: true, opacity: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, fog: true });
+  const contact = new THREE.Mesh(mergeGeometries(blobs), blobMat);
+  blobs.forEach((g) => g.dispose());
+  contact.renderOrder = 1;
+  root.add(contact);
+
+  const materials = [...Object.values(mats), groundMat, cMat, blobMat];
   const spawns = [new THREE.Vector3(0, 0, 32), new THREE.Vector3(-30, 0, 2), new THREE.Vector3(18, 0, -36), new THREE.Vector3(-6, 0, -20)];
   const bounds = new THREE.Box3(new THREE.Vector3(-S, 0, -S), new THREE.Vector3(S, 20, S));
   return { colliders, approxColliders, shootables, materials, root, spawns, bounds };

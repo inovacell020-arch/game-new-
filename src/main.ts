@@ -2,13 +2,14 @@ import * as THREE from 'three';
 import GUI from 'lil-gui';
 import { Graphics } from './render/graphics';
 import { buildLevel } from './world/level';
+import { addSigns } from './world/signs';
 import { PhysicsWorld } from './core/physics';
 import { PLAYER } from './core/player';
 import { WeaponView } from './game/weaponView';
 import { applyPreset, CUSTOM, loadSettings, matchPreset, PRESETS, RANGES, SHADOW_RES, type PresetName, type Settings } from './core/settings';
 
 const $ = (id: string) => document.getElementById(id)!;
-const STORAGE_KEY = 'sfbr-graficos-v1';
+const STORAGE_KEY = 'sfbr-graficos-v2'; // v2: novos padrões de desempenho
 
 function readStorage() { try { return localStorage.getItem(STORAGE_KEY); } catch { return null; } }
 function save(s: Settings) { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(s)); } catch { /* opcional */ } }
@@ -20,11 +21,13 @@ const settings = loadSettings(readStorage());
 const gfx = new Graphics($('app'), settings);
 const level = buildLevel();
 gfx.scene.add(level.root);
+addSigns(level.root);
 const physics = new PhysicsWorld(level.colliders, level.spawns[0].clone());
 const weapon = new WeaponView(gfx.camera, gfx.scene, physics, level.approxColliders);
 gfx.setShadowRes(settings.shadowRes);
 gfx.updateSun();
-const showRes = () => { const s = gfx.apply(); $("res").textContent = `${s.width}×${s.height}`; };
+const showSize = () => { const r = gfx.resolution; $('res').textContent = `${r.width}×${r.height}`; };
+const showRes = () => { gfx.apply(); showSize(); };
 showRes();
 addEventListener('resize', showRes);
 
@@ -50,6 +53,7 @@ fx.add(settings, 'bloom').name('Brilho (bloom)').onChange(() => changed());
 fx.add(settings, 'smaa').name('Anti-serrilhado').onChange(() => changed());
 fx.add(settings, 'fog').name('Neblina').onChange(() => changed());
 fx.add(settings, 'maxDpr', ...range('maxDpr'), 0.25).name('Escala de resolução').onChange(() => changed());
+fx.add(settings, 'autoRes').name('Resolução automática').onChange(() => changed());
 const lt = gui.addFolder('Luz');
 lt.add(settings, 'sunElevation', ...range('sunElevation'), 1).name('Altura do sol').onChange(() => gfx.updateSun(false)).onFinishChange(() => { gfx.updateSun(); save(settings); });
 lt.add(settings, 'sunAzimuth', ...range('sunAzimuth'), 1).name('Direção do sol').onChange(() => gfx.updateSun(false)).onFinishChange(() => { gfx.updateSun(); save(settings); });
@@ -159,7 +163,7 @@ gfx.renderer.setAnimationLoop((now) => {
   weapon.update(dt, p.speed, look);
   look = { dx: 0, dy: 0 };
   updateHud();
-  gfx.render(dt);
+  if (gfx.render(dt, rawDt * 1000)) showSize();
 
   frames++; acc += rawDt; worst = Math.max(worst, rawDt); // estatística usa o tempo real
   if (acc >= 0.5) {

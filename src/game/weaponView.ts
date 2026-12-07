@@ -31,27 +31,39 @@ export class WeaponView {
    *   real, então a marca ficaria flutuando no ar)
    */
   constructor(private camera: THREE.PerspectiveCamera, scene: THREE.Scene, private physics: PhysicsWorld, private noDecal: ReadonlySet<THREE.Box3> = new Set()) {
-    const body = new THREE.MeshStandardMaterial({ color: 0x1d2024, metalness: 0.7, roughness: 0.4 });
-    const grip = new THREE.MeshStandardMaterial({ color: 0x4a4335, roughness: 0.85 });
-    const accent = new THREE.MeshStandardMaterial({ color: 0x2c6e49, roughness: 0.6, metalness: 0.2 });
+    // Fuzil original (formas próprias), metal com reflexo do céu
+    const steel = new THREE.MeshStandardMaterial({ color: 0x2a2d31, metalness: 0.85, roughness: 0.32 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x15171a, metalness: 0.6, roughness: 0.5 });
+    const poly = new THREE.MeshStandardMaterial({ color: 0x3b3a33, roughness: 0.75 });
+    const accent = new THREE.MeshStandardMaterial({ color: 0x2f8f5b, roughness: 0.55, metalness: 0.2 });
     const add = (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, rx = 0) => {
       const me = new THREE.Mesh(g, m); me.position.set(x, y, z); me.rotation.x = rx; this.model.add(me);
     };
-    add(new THREE.BoxGeometry(0.07, 0.09, 0.42), body, 0, 0, 0);                                         // receptor
-    add(new THREE.CylinderGeometry(0.014, 0.014, 0.36, 12).rotateX(Math.PI / 2), body, 0, 0.015, -0.38); // cano
-    add(new THREE.BoxGeometry(0.06, 0.07, 0.2), accent, 0, -0.005, -0.27);                               // guarda-mão
-    add(new THREE.BoxGeometry(0.05, 0.14, 0.07), body, 0, -0.1, -0.02, 0.25);                            // carregador
-    add(new THREE.BoxGeometry(0.045, 0.11, 0.05), grip, 0, -0.09, 0.12, -0.3);                           // empunhadura
-    add(new THREE.BoxGeometry(0.06, 0.08, 0.22), grip, 0, -0.01, 0.3);                                   // coronha
-    add(new THREE.BoxGeometry(0.03, 0.04, 0.1), body, 0, 0.065, 0.02);                                   // mira
-    this.model.scale.setScalar(0.75);
+    const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
+    const tube = (r: number, len: number, seg = 14) => new THREE.CylinderGeometry(r, r, len, seg).rotateX(Math.PI / 2);
+    add(box(0.062, 0.075, 0.36), steel, 0, 0, 0);                 // receptor superior
+    add(box(0.058, 0.05, 0.26), dark, 0, -0.055, 0.03);           // receptor inferior
+    add(box(0.024, 0.012, 0.42), dark, 0, 0.044, -0.04);          // trilho
+    add(box(0.072, 0.07, 0.24), accent, 0, -0.002, -0.3);         // guarda-mão
+    for (let i = 0; i < 4; i++) add(box(0.074, 0.012, 0.03), dark, 0, 0.0, -0.22 - i * 0.05); // ranhuras
+    add(tube(0.012, 0.2), steel, 0, 0.012, -0.5);                 // cano
+    add(tube(0.019, 0.06, 8), dark, 0, 0.012, -0.62);             // quebra-chamas
+    add(box(0.04, 0.05, 0.03), dark, 0, 0.068, 0.1);              // mira traseira
+    add(box(0.012, 0.05, 0.012), dark, 0, 0.062, -0.4);           // mira dianteira
+    add(box(0.046, 0.12, 0.07), dark, 0, -0.12, -0.04, 0.18);     // carregador
+    add(box(0.046, 0.08, 0.068), dark, 0, -0.2, -0.065, 0.42);    // curva do carregador
+    add(box(0.04, 0.11, 0.05), poly, 0, -0.11, 0.12, -0.32);      // empunhadura
+    add(box(0.035, 0.035, 0.14), dark, 0, -0.01, 0.22);           // tubo da coronha
+    add(box(0.05, 0.085, 0.13), poly, 0, -0.025, 0.33);           // coronha
+    add(box(0.02, 0.02, 0.04), steel, 0.035, 0.015, 0.05);        // alavanca de manejo
+    this.model.scale.setScalar(0.68);
     camera.add(this.model);
 
     this.flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: flashTexture(), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-    this.flash.scale.setScalar(0.16); this.flash.position.set(0, 0.015, -0.6); this.flash.visible = false;
+    this.flash.scale.setScalar(0.16); this.flash.position.set(0, 0.012, -0.7); this.flash.visible = false;
     this.model.add(this.flash);
     this.flashLight = new THREE.PointLight(0xffb060, 0, 6, 2);
-    this.flashLight.position.set(0, 0.02, -0.65); this.model.add(this.flashLight);
+    this.flashLight.position.set(0, 0.02, -0.75); this.model.add(this.flashLight);
 
     const dMat = new THREE.MeshStandardMaterial({ map: bulletHole(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, roughness: 1 });
     this.decals = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.14, 0.14), dMat, MAX_DECALS);
@@ -117,9 +129,9 @@ export class WeaponView {
     const r = this.state.reloading ? Math.sin(this.state.reloadProgress * Math.PI) : 0;
     const sway = Math.min(1, moveSpeed / 7);
     this.model.position.set(
-      0.19 + Math.sin(t * 9) * 0.008 * sway - THREE.MathUtils.clamp(look.dx * 0.00005, -0.02, 0.02),
-      -0.19 + Math.abs(Math.cos(t * 9)) * 0.008 * sway - r * 0.12 + THREE.MathUtils.clamp(look.dy * 0.00004, -0.02, 0.02),
-      -0.36 + this.recoil * 0.04,
+      0.2 + Math.sin(t * 9) * 0.008 * sway - THREE.MathUtils.clamp(look.dx * 0.00005, -0.02, 0.02),
+      -0.2 + Math.abs(Math.cos(t * 9)) * 0.008 * sway - r * 0.12 + THREE.MathUtils.clamp(look.dy * 0.00004, -0.02, 0.02),
+      -0.4 + this.recoil * 0.04,
     );
     this.model.rotation.set(this.recoil * 0.06 - r * 0.5, 0, r * 0.4);
   }

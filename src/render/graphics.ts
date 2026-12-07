@@ -7,6 +7,19 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import type { Settings } from '../core/settings';
+import { DynamicResolution } from '../core/dynamicResolution';
+
+// Tudo que é "como a cena aparece": renderizador, céu, sol com sombra,
+// luz do céu (IBL) e pós-processamento.
+//
+// Otimizações (medidas, ver README):
+// - Céu: o shader do céu (com nuvens) é caro por pixel. Ele é desenhado UMA
+//   vez num cubemap e a cena usa esse cubemap como fundo.
+// - Sombra do sol: mapa pequeno e estático, então uma sombra cobre tudo e só
+//   é refeita quando o sol muda (shadowMap.autoUpdate = false).
+// - Sem pós-processamento nos presets Baixo/Médio: desenha direto na tela com
+//   MSAA do hardware (barato). O "composer" só liga com bloom ou AO.
+// - Resolução automática: baixa a resolução quando o quadro passa do alvo.
 
 /** metade do tamanho do mapa em metros */
 const MAP_HALF = 41;
@@ -25,21 +38,15 @@ function dimSky(sky: Sky, gain: number) {
   m.needsUpdate = true;
 }
 
-// Tudo que é "como a cena aparece": renderizador, céu, sol com sombra,
-// luz do céu (IBL) e pós-processamento.
-//
-// Sombra do sol: o mapa é pequeno (80 x 80 m) e estático, então UMA sombra
-// cobre o mapa inteiro e só é recalculada quando o sol muda
-// (shadowMap.autoUpdate = false). Custo de sombra por quadro: zero.
-// Quando houver personagens, eles ganham uma sombra própria barata.
-
 export class Graphics {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(78, 1, 0.05, 400);
+  readonly dynRes = new DynamicResolution();
   private sky = new Sky();
-  private envSky = new Sky();
-  private envScene = new THREE.Scene();
+  private skyScene = new THREE.Scene();
+  private skyCube = new THREE.WebGLCubeRenderTarget(512, { type: THREE.HalfFloatType });
+  private cubeCam = new THREE.CubeCamera(0.1, 100, this.skyCube);
   private pmrem: THREE.PMREMGenerator;
   private envRT: THREE.WebGLRenderTarget | null = null;
   private sun = new THREE.DirectionalLight(0xffffff, 3);
@@ -47,11 +54,13 @@ export class Graphics {
   private gtao: GTAOPass;
   private bloom: UnrealBloomPass;
   private smaa: SMAAPass;
-  private fog = new THREE.Fog(0xc8b59b, 45, 260);
+  private fog = new THREE.Fog(0xc8d2da, 90, 380);
+  private size = { width: 1, height: 1, dpr: 1 };
 
   constructor(container: HTMLElement, private settings: Settings) {
-    const r = (this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false }));
-    r.toneMapping = THREE.AgXToneMapping;
+    const r = (this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false }));
+    // ACES: mais contraste e saturação, visual de FPS competitivo
+    r.toneMapping = THREE.ACESFilmicToneMapping;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     r.shadowMap.autoUpdate = false;
@@ -59,11 +68,10 @@ export class Graphics {
     container.appendChild(r.domElement);
 
     this.scene.add(this.camera);
-    for (const sky of [this.sky, this.envSky]) dimSky(sky, SKY_GAIN);
-    this.sky.scale.setScalar(1000);
-    this.scene.add(this.sky);
-    this.envSky.scale.setScalar(10);
-    this.envScene.add(this.envSky);
+    dimSky(this.sky, SKY_GAIN);
+    this.sky.scale.setScalar(10);
+    this.skyScene.add(this.sky, this.cubeCam);
+    this.scene.background = this.skyCube.texture;
     this.pmrem = new THREE.PMREMGenerator(r);
 
     const sh = this.sun.shadow, half = MAP_HALF + 4;
@@ -77,7 +85,7 @@ export class Graphics {
     this.composer = new EffectComposer(r);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.gtao = new GTAOPass(this.scene, this.camera, 1, 1);
-    this.gtao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.5, thickness: 1.5, scale: 1.2, samples: 12 });
+    this.gtao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.5, thickness: 1.5, scale: 1.2, samples: 8 });
     this.gtao.blendIntensity = 0.9;
     this.composer.addPass(this.gtao);
     // limiar alto: só as luzes (lâmpadas, clarão do tiro) brilham, não o céu
@@ -88,26 +96,29 @@ export class Graphics {
     this.composer.addPass(this.smaa);
   }
 
+  private get usePost() { return this.settings.ao || this.settings.bloom; }
+
   /** Atualiza céu, cor/direção do sol e neblina. regenEnv refaz a luz do céu (mais caro). */
   updateSun(regenEnv = true) {
     const s = this.settings;
     const sun = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - s.sunElevation), THREE.MathUtils.degToRad(s.sunAzimuth));
-    for (const sky of [this.sky, this.envSky]) {
-      const u = sky.material.uniforms;
-      u.turbidity.value = 5; u.rayleigh.value = 1.5; u.mieCoefficient.value = 0.003; u.mieDirectionalG.value = 0.8;
-      u.sunPosition.value.copy(sun);
-    }
+    const u = this.sky.material.uniforms;
+    u.turbidity.value = 3.5; u.rayleigh.value = 1.2; u.mieCoefficient.value = 0.003; u.mieDirectionalG.value = 0.8;
+    u.cloudCoverage.value = 0.35; u.cloudDensity.value = 0.5;
+    u.sunPosition.value.copy(sun);
+    this.cubeCam.update(this.renderer, this.skyScene); // fundo: 6 desenhos do céu, só agora
+
     this.sun.position.copy(sun).multiplyScalar(100);
     this.sun.target.position.set(0, 0, 0);
     this.sun.updateMatrixWorld(); this.sun.target.updateMatrixWorld();
     this.renderer.shadowMap.needsUpdate = true;
     const day = THREE.MathUtils.clamp(s.sunElevation / 40, 0, 1);
-    const color = new THREE.Color(0xff9150).lerp(new THREE.Color(0xfff2e0), day);
-    this.sun.color.copy(color); this.sun.intensity = 1.2 + day * 2.4;
-    this.fog.color.set(0xb9a48a).lerp(new THREE.Color(0xc9d2da), day);
+    this.sun.color.copy(new THREE.Color(0xff9150).lerp(new THREE.Color(0xfff4e6), day));
+    this.sun.intensity = 1.4 + day * 2.4;
+    this.fog.color.set(0xb9a48a).lerp(new THREE.Color(0xcfd9e2), day);
     if (regenEnv) {
       this.envRT?.dispose();
-      this.envRT = this.pmrem.fromScene(this.envScene, 0.02);
+      this.envRT = this.pmrem.fromScene(this.skyScene, 0.02);
       this.scene.environment = this.envRT.texture;
     }
     this.scene.environmentIntensity = s.envIntensity;
@@ -123,9 +134,8 @@ export class Graphics {
   }
 
   /** Aplica as configurações atuais (efeitos, sombras, exposição, resolução). */
-  apply(shadowResChanged = false) {
+  apply() {
     const s = this.settings;
-    if (shadowResChanged) this.setShadowRes(s.shadowRes);
     if (this.sun.castShadow !== s.shadows) {
       this.sun.castShadow = s.shadows;
       this.renderer.shadowMap.needsUpdate = true;
@@ -134,22 +144,29 @@ export class Graphics {
     this.scene.fog = s.fog ? this.fog : null;
     this.renderer.toneMappingExposure = s.exposure;
     this.scene.environmentIntensity = s.envIntensity;
+    if (!s.autoRes) this.dynRes.reset();
     return this.resize();
   }
 
   resize() {
-    const w = innerWidth, h = innerHeight, dpr = Math.min(devicePixelRatio, this.settings.maxDpr);
+    const w = innerWidth, h = innerHeight;
+    const dpr = Math.max(0.5, Math.min(devicePixelRatio, this.settings.maxDpr) * (this.settings.autoRes ? this.dynRes.scale : 1));
     this.renderer.setPixelRatio(dpr); this.renderer.setSize(w, h);
     this.composer.setPixelRatio(dpr); this.composer.setSize(w, h);
     this.camera.aspect = w / h; this.camera.fov = this.settings.fov; this.camera.updateProjectionMatrix();
-    return { width: Math.round(w * dpr), height: Math.round(h * dpr) };
+    this.size = { width: Math.round(w * dpr), height: Math.round(h * dpr), dpr };
+    return this.size;
   }
 
-  render(dt: number) {
-    this.sky.position.copy(this.camera.position);
+  /** Desenha e, se ligado, ajusta a resolução pelo tempo do quadro. Retorna true se a resolução mudou. */
+  render(dt: number, frameMs: number) {
     this.renderer.info.reset();
-    this.composer.render(dt);
+    if (this.usePost) this.composer.render(dt);
+    else this.renderer.render(this.scene, this.camera);
+    if (this.settings.autoRes && this.dynRes.push(frameMs)) { this.resize(); return true; }
+    return false;
   }
 
+  get resolution() { return this.size; }
   get info() { return this.renderer.info; }
 }

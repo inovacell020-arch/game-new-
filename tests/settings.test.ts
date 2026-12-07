@@ -37,7 +37,7 @@ describe('Configurações gráficas', () => {
 
   it('mexer numa opção solta vira Personalizado; voltar ao valor do preset volta o nome', () => {
     const s = applyPreset(DEFAULT_SETTINGS, 'Alto');
-    expect(matchPreset({ ...s, ao: false })).toBe('Personalizado');
+    expect(matchPreset({ ...s, bloom: false })).toBe('Personalizado');
     expect(matchPreset({ ...s })).toBe('Alto');
     expect(matchPreset(applyPreset(s, 'Baixo'))).toBe('Baixo');
   });

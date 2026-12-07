@@ -14,6 +14,8 @@ export interface Settings {
   fog: boolean;
   /** limite de pixel ratio (escala de resolução) */
   maxDpr: number;
+  /** baixa a resolução sozinho para manter 60 FPS */
+  autoRes: boolean;
   sunElevation: number;
   sunAzimuth: number;
   exposure: number;
@@ -23,10 +25,10 @@ export interface Settings {
 }
 
 export const PRESETS = {
-  Baixo: { shadows: true, shadowRes: 2048, ao: false, bloom: false, smaa: false, maxDpr: 1 },
-  Médio: { shadows: true, shadowRes: 2048, ao: false, bloom: true, smaa: true, maxDpr: 1 },
-  Alto: { shadows: true, shadowRes: 4096, ao: true, bloom: true, smaa: true, maxDpr: 1.5 },
-  Ultra: { shadows: true, shadowRes: 4096, ao: true, bloom: true, smaa: true, maxDpr: 2 },
+  Baixo: { shadows: true, shadowRes: 2048, ao: false, bloom: false, smaa: false, maxDpr: 0.75 },
+  Médio: { shadows: true, shadowRes: 2048, ao: false, bloom: false, smaa: false, maxDpr: 1 },
+  Alto: { shadows: true, shadowRes: 4096, ao: false, bloom: true, smaa: true, maxDpr: 1 },
+  Ultra: { shadows: true, shadowRes: 4096, ao: true, bloom: true, smaa: true, maxDpr: 1.5 },
 } as const satisfies Record<string, Partial<Settings>>;
 export type PresetName = keyof typeof PRESETS;
 export const CUSTOM = 'Personalizado' as const;
@@ -35,8 +37,8 @@ export const CUSTOM = 'Personalizado' as const;
 export const QUALITY_KEYS = ['shadows', 'shadowRes', 'ao', 'bloom', 'smaa', 'maxDpr'] as const;
 
 export const DEFAULT_SETTINGS: Settings = {
-  preset: 'Alto', ...PRESETS.Alto,
-  fog: true, sunElevation: 16, sunAzimuth: 215, exposure: 1, envIntensity: 1, fov: 78, sensitivity: 0.0022,
+  preset: 'Médio', ...PRESETS.Médio, autoRes: true,
+  fog: true, sunElevation: 38, sunAzimuth: 140, exposure: 0.85, envIntensity: 0.8, fov: 78, sensitivity: 0.0022,
 };
 
 /** Faixas válidas dos números (mesmas do painel). */
