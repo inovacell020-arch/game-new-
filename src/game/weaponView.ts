@@ -26,7 +26,11 @@ export class WeaponView {
   onShot: () => void = () => {};
   shotsFired = 0;
 
-  constructor(private camera: THREE.PerspectiveCamera, scene: THREE.Scene, private physics: PhysicsWorld) {
+  /**
+   * @param noDecal colisores onde não se desenha marca (a caixa só aproxima a forma
+   *   real, então a marca ficaria flutuando no ar)
+   */
+  constructor(private camera: THREE.PerspectiveCamera, scene: THREE.Scene, private physics: PhysicsWorld, private noDecal: ReadonlySet<THREE.Box3> = new Set()) {
     const body = new THREE.MeshStandardMaterial({ color: 0x1d2024, metalness: 0.7, roughness: 0.4 });
     const grip = new THREE.MeshStandardMaterial({ color: 0x4a4335, roughness: 0.85 });
     const accent = new THREE.MeshStandardMaterial({ color: 0x2c6e49, roughness: 0.6, metalness: 0.2 });
@@ -87,7 +91,7 @@ export class WeaponView {
       .applyQuaternion(this.camera.getWorldQuaternion(new THREE.Quaternion()));
     const origin = this.camera.getWorldPosition(new THREE.Vector3());
     const hit = this.physics.raycast(origin, dir, 200);
-    if (hit) this.addDecal(hit.point, hit.normal);
+    if (hit && !(hit.box && this.noDecal.has(hit.box))) this.addDecal(hit.point, hit.normal);
   }
 
   private addDecal(point: THREE.Vector3, normal: THREE.Vector3) {

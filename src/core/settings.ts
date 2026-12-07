@@ -4,7 +4,8 @@
 export const SHADOW_RES = [2048, 4096] as const;
 
 export interface Settings {
-  preset: PresetName;
+  /** preset atual, ou 'Personalizado' quando o jogador mexeu em opções soltas */
+  preset: PresetName | typeof CUSTOM;
   shadows: boolean;
   shadowRes: (typeof SHADOW_RES)[number];
   ao: boolean;
@@ -28,6 +29,10 @@ export const PRESETS = {
   Ultra: { shadows: true, shadowRes: 4096, ao: true, bloom: true, smaa: true, maxDpr: 2 },
 } as const satisfies Record<string, Partial<Settings>>;
 export type PresetName = keyof typeof PRESETS;
+export const CUSTOM = 'Personalizado' as const;
+
+/** Opções que fazem parte de um preset (mexer nelas vira 'Personalizado'). */
+export const QUALITY_KEYS = ['shadows', 'shadowRes', 'ao', 'bloom', 'smaa', 'maxDpr'] as const;
 
 export const DEFAULT_SETTINGS: Settings = {
   preset: 'Alto', ...PRESETS.Alto,
@@ -42,7 +47,7 @@ export const RANGES: Partial<Record<keyof Settings, [number, number]>> = {
 
 function valid<K extends keyof Settings>(key: K, v: unknown): v is Settings[K] {
   const def = DEFAULT_SETTINGS[key];
-  if (key === 'preset') return typeof v === 'string' && v in PRESETS;
+  if (key === 'preset') return v === CUSTOM || (typeof v === 'string' && Object.hasOwn(PRESETS, v));
   if (key === 'shadowRes') return (SHADOW_RES as readonly unknown[]).includes(v);
   if (typeof def !== typeof v) return false;
   if (typeof v === 'number') {
@@ -68,4 +73,12 @@ export function loadSettings(raw: string | null): Settings {
 
 export function applyPreset(s: Settings, name: PresetName): Settings {
   return { ...s, ...PRESETS[name], preset: name };
+}
+
+/** Nome do preset que bate exatamente com as opções atuais, ou 'Personalizado'. */
+export function matchPreset(s: Settings): Settings['preset'] {
+  for (const [name, p] of Object.entries(PRESETS) as [PresetName, Partial<Settings>][]) {
+    if (QUALITY_KEYS.every((k) => p[k] === s[k])) return name;
+  }
+  return CUSTOM;
 }

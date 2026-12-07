@@ -13,13 +13,21 @@ const MAX_FRAME = 0.1;
 const MAX_FALL = 25;
 const EPS = 1e-4;
 
-export interface RayHit { point: THREE.Vector3; normal: THREE.Vector3; distance: number }
+export interface RayHit {
+  point: THREE.Vector3;
+  normal: THREE.Vector3;
+  distance: number;
+  /** caixa atingida (null = chão) */
+  box: THREE.Box3 | null;
+}
 
 const _box = new THREE.Box3();
 const _min = new THREE.Vector3(), _max = new THREE.Vector3();
 
 export class PlayerBody {
   readonly feet = new THREE.Vector3();
+  /** posição no passo anterior (para interpolar a câmera) */
+  readonly prevFeet = new THREE.Vector3();
   readonly velocity = new THREE.Vector3();
   grounded = false;
   height: number = PLAYER.stand;
@@ -28,6 +36,7 @@ export class PlayerBody {
 
   constructor(private colliders: readonly THREE.Box3[], spawn: THREE.Vector3) {
     this.feet.copy(spawn);
+    this.prevFeet.copy(spawn);
   }
 
   setInput(i: PlayerInput) { this.input = { ...i }; }
@@ -85,6 +94,7 @@ export class PlayerBody {
   }
 
   step(dt: number) {
+    this.prevFeet.copy(this.feet);
     const i = this.input;
     this.resize(i.crouch ? PLAYER.crouch : PLAYER.stand, dt);
     const crouched = this.height < PLAYER.stand - 0.05;
@@ -126,6 +136,15 @@ export class PhysicsWorld {
     this.player = new PlayerBody(colliders, spawn);
   }
 
+  /**
+   * Quanto do próximo passo já passou (0..1). Use para interpolar a câmera
+   * entre prevFeet e feet: sem isso, monitores de 144/165 Hz "engasgam".
+   */
+  get alpha() { return this.acc / FIXED_STEP; }
+
+  /** Posição suave dos pés para desenhar a câmera neste quadro. */
+  renderFeet(out = new THREE.Vector3()) { return out.lerpVectors(this.player.prevFeet, this.player.feet, this.alpha); }
+
   /** Avança o tempo real do quadro em passos fixos. Retorna quantos passos rodaram. */
   update(frameDt: number) {
     this.acc += Math.min(frameDt, MAX_FRAME);
@@ -143,11 +162,11 @@ export class PhysicsWorld {
       if (c.containsPoint(origin)) continue;
       if (!ray.intersectBox(c, p)) continue;
       const d = p.distanceTo(origin);
-      if (d <= maxDist && (!best || d < best.distance)) best = { point: p.clone(), normal: boxNormal(c, p), distance: d };
+      if (d <= maxDist && (!best || d < best.distance)) best = { point: p.clone(), normal: boxNormal(c, p), distance: d, box: c };
     }
     if (ray.direction.y < 0 && origin.y > 0) {
       const d = -origin.y / ray.direction.y;
-      if (d <= maxDist && (!best || d < best.distance)) best = { point: ray.at(d, new THREE.Vector3()), normal: new THREE.Vector3(0, 1, 0), distance: d };
+      if (d <= maxDist && (!best || d < best.distance)) best = { point: ray.at(d, new THREE.Vector3()), normal: new THREE.Vector3(0, 1, 0), distance: d, box: null };
     }
     return best;
   }

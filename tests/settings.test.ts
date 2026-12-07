@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { DEFAULT_SETTINGS, PRESETS, loadSettings, applyPreset } from '../src/core/settings';
+import { DEFAULT_SETTINGS, PRESETS, loadSettings, applyPreset, matchPreset } from '../src/core/settings';
 
 describe('Configurações gráficas', () => {
   it('sem nada salvo usa o padrão', () => {
@@ -27,5 +27,18 @@ describe('Configurações gráficas', () => {
     expect(low.fov).toBe(95);
     expect(low.sensitivity).toBe(0.003);
     for (const p of Object.keys(PRESETS)) expect(applyPreset(s, p as keyof typeof PRESETS).preset).toBe(p);
+  });
+
+  it('nome de preset herdado do JavaScript (toString, __proto__) é rejeitado', () => {
+    for (const bad of ['toString', 'constructor', '__proto__', 'hasOwnProperty'])
+      expect(loadSettings(JSON.stringify({ preset: bad })).preset).toBe(DEFAULT_SETTINGS.preset);
+    expect(loadSettings(JSON.stringify({ preset: 'Personalizado' })).preset).toBe('Personalizado');
+  });
+
+  it('mexer numa opção solta vira Personalizado; voltar ao valor do preset volta o nome', () => {
+    const s = applyPreset(DEFAULT_SETTINGS, 'Alto');
+    expect(matchPreset({ ...s, ao: false })).toBe('Personalizado');
+    expect(matchPreset({ ...s })).toBe('Alto');
+    expect(matchPreset(applyPreset(s, 'Baixo'))).toBe('Baixo');
   });
 });

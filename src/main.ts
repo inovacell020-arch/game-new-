@@ -5,7 +5,7 @@ import { buildLevel } from './world/level';
 import { PhysicsWorld } from './core/physics';
 import { PLAYER } from './core/player';
 import { WeaponView } from './game/weaponView';
-import { applyPreset, loadSettings, PRESETS, RANGES, SHADOW_RES, type PresetName, type Settings } from './core/settings';
+import { applyPreset, CUSTOM, loadSettings, matchPreset, PRESETS, RANGES, SHADOW_RES, type PresetName, type Settings } from './core/settings';
 
 const $ = (id: string) => document.getElementById(id)!;
 const STORAGE_KEY = 'sfbr-graficos-v1';
@@ -21,7 +21,7 @@ const gfx = new Graphics($('app'), settings);
 const level = buildLevel();
 gfx.scene.add(level.root);
 const physics = new PhysicsWorld(level.colliders, level.spawns[0].clone());
-const weapon = new WeaponView(gfx.camera, gfx.scene, physics);
+const weapon = new WeaponView(gfx.camera, gfx.scene, physics, level.approxColliders);
 gfx.setShadowRes(settings.shadowRes);
 gfx.updateSun();
 const showRes = () => { const s = gfx.apply(); $("res").textContent = `${s.width}×${s.height}`; };
@@ -31,9 +31,15 @@ addEventListener('resize', showRes);
 // ---------- Painel gráfico
 const gui = new GUI({ title: 'Gráficos', container: $('gui') });
 const refresh = () => gui.controllersRecursive().forEach((c) => c.updateDisplay());
-const changed = (shadowRes = false) => { if (shadowRes) gfx.setShadowRes(settings.shadowRes); gfx.apply(); showRes(); save(settings); };
+const changed = (shadowRes = false) => {
+  if (shadowRes) gfx.setShadowRes(settings.shadowRes);
+  settings.preset = matchPreset(settings);
+  presetCtrl.updateDisplay();
+  showRes(); save(settings);
+};
 const range = (k: keyof Settings) => RANGES[k]!;
-gui.add(settings, 'preset', Object.keys(PRESETS)).name('Qualidade').onChange((p: PresetName) => {
+const presetCtrl = gui.add(settings, 'preset', [...Object.keys(PRESETS), CUSTOM]).name('Qualidade').onChange((p: PresetName | typeof CUSTOM) => {
+  if (p === CUSTOM) return;
   Object.assign(settings, applyPreset(settings, p)); refresh(); changed(true);
 });
 const fx = gui.addFolder('Efeitos');
@@ -68,15 +74,27 @@ function setPlaying(on: boolean) {
   document.body.classList.toggle('playing', on);
   if (!on) { keys.clear(); weapon.setTrigger(false); }
 }
+let unlockedAt = -Infinity;
+function enterDragMode() {
+  dragMode = true; setPlaying(true);
+  $('hint').textContent = 'Sem trava do mouse: arraste para mirar, F atira, Esc pausa.';
+}
+/** Logo depois de sair da trava (Esc), o Chrome recusa uma nova trava por ~1 s. */
+function lockFailed() {
+  if (performance.now() - unlockedAt < 1500) $('hint').textContent = 'Espere um instante e clique em Jogar de novo.';
+  else enterDragMode();
+}
 play.addEventListener('click', async () => {
-  try { await canvas.requestPointerLock(); }
-  catch {
-    dragMode = true; setPlaying(true);
-    $('hint').textContent = 'Sem trava do mouse: arraste para mirar, F atira, Esc pausa.';
-  }
+  $('hint').textContent = '';
+  if (!('requestPointerLock' in canvas)) { enterDragMode(); return; }
+  try { await canvas.requestPointerLock(); } catch { lockFailed(); }
 });
+// navegadores em que requestPointerLock não devolve promessa avisam por evento
+document.addEventListener('pointerlockerror', lockFailed);
 document.addEventListener('pointerlockchange', () => {
+  const was = locked;
   locked = document.pointerLockElement === canvas;
+  if (was && !locked) unlockedAt = performance.now();
   setPlaying(locked || dragMode);
 });
 canvas.addEventListener('mousedown', (e) => {
@@ -97,7 +115,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyR') weapon.reload();
   if (e.code === 'KeyF' && dragMode) weapon.setTrigger(true);
   if (e.code === 'Escape' && dragMode) { dragMode = false; setPlaying(false); }
-  if (['Space', 'KeyC', 'ControlLeft'].includes(e.code)) e.preventDefault();
+  if (['Space', 'KeyC'].includes(e.code)) e.preventDefault();
 });
 addEventListener('keyup', (e) => { keys.delete(e.code); if (e.code === 'KeyF') weapon.setTrigger(false); });
 addEventListener('blur', () => { keys.clear(); weapon.setTrigger(false); });
@@ -117,21 +135,25 @@ function updateHud() {
 const timer = new THREE.Timer();
 timer.connect(document);
 let frames = 0, acc = 0, worst = 0, bob = 0;
+const feet = new THREE.Vector3();
 gfx.renderer.setAnimationLoop((now) => {
   timer.update(now);
-  const dt = Math.min(timer.getDelta(), 0.1);
+  const rawDt = timer.getDelta();
+  const dt = Math.min(rawDt, 0.1); // física/arma nunca recebem um salto enorme
   const playing = locked || dragMode;
   const k = (c: string) => (playing && keys.has(c) ? 1 : 0);
   physics.player.setInput({
     forward: k('KeyW') - k('KeyS'), right: k('KeyD') - k('KeyA'),
-    jump: !!k('Space'), crouch: !!(k('KeyC') || k('ControlLeft')), sprint: !!k('ShiftLeft'), yaw,
+    // agachar só no C: Ctrl+W fecharia a aba do navegador
+    jump: !!k('Space'), crouch: !!k('KeyC'), sprint: !!k('ShiftLeft'), yaw,
   });
   physics.update(dt);
 
   const p = physics.player;
   if (p.grounded && p.speed > 0.5) bob += dt * p.speed * 1.9;
   const b = Math.sin(bob) * 0.03 * Math.min(1, p.speed / PLAYER.run);
-  gfx.camera.position.set(p.feet.x, p.feet.y + p.height - PLAYER.eye + b, p.feet.z);
+  physics.renderFeet(feet);
+  gfx.camera.position.set(feet.x, feet.y + p.height - PLAYER.eye + b, feet.z);
   gfx.camera.rotation.set(pitch, yaw, 0, 'YXZ');
 
   weapon.update(dt, p.speed, look);
@@ -139,7 +161,7 @@ gfx.renderer.setAnimationLoop((now) => {
   updateHud();
   gfx.render(dt);
 
-  frames++; acc += dt; worst = Math.max(worst, dt);
+  frames++; acc += rawDt; worst = Math.max(worst, rawDt); // estatística usa o tempo real
   if (acc >= 0.5) {
     $('fps').textContent = String(Math.round(frames / acc));
     $('ms').textContent = ((1000 * acc) / frames).toFixed(1);

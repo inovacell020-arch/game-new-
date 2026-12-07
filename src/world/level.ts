@@ -8,6 +8,8 @@ import * as T from './textures';
 
 export interface Level {
   colliders: THREE.Box3[];
+  /** Colisores que só aproximam a forma (barris, sacos de areia): sem marca de tiro */
+  approxColliders: Set<THREE.Box3>;
   /** Pontos de nascimento (pés) */
   spawns: THREE.Vector3[];
   /** Limites jogáveis (dentro dos muros) */
@@ -40,6 +42,7 @@ export function buildLevel(): Level {
   const root = new THREE.Group();
   const colliders: THREE.Box3[] = [];
   const shootables: THREE.Object3D[] = [];
+  const approxColliders = new Set<THREE.Box3>();
 
   const mats = {
     concrete: pbr(T.concrete(), { color: 0xffffff }),
@@ -73,7 +76,10 @@ export function buildLevel(): Level {
     const g = new THREE.CylinderGeometry(r, r, h, 20);
     g.translate(x, y + h / 2, z);
     push(m, g);
-    if (collide) colliders.push(new THREE.Box3(new THREE.Vector3(x - r, y, z - r), new THREE.Vector3(x + r, y + h, z + r)));
+    if (collide) {
+      const b = new THREE.Box3(new THREE.Vector3(x - r, y, z - r), new THREE.Vector3(x + r, y + h, z + r));
+      colliders.push(b); approxColliders.add(b);
+    }
   }
 
   // --- Chão
@@ -97,7 +103,7 @@ export function buildLevel(): Level {
   box(wx, 4.2, zS, 6, H - 4.2, t, mats.blocks, 2.5);
   // parede norte com porta pequena
   box(wx - 2, 0, zN, 20, H, t, mats.blocks, 2.5); box(wx + 10.9, 0, zN, 2.2, H, t, mats.blocks, 2.5);
-  box(wx + 9, 2.4, zN, 1.6, H - 2.4, t, mats.blocks, 2.5);
+  box(wx + 8.9, 2.4, zN, 1.8, H - 2.4, t, mats.blocks, 2.5);
   // paredes leste/oeste com porta de 2,5 m
   for (const x of [xW, xE]) {
     box(x, 0, wz - 4.6, t, H, 6.8, mats.blocks, 2.5); box(x, 0, wz + 4.6, t, H, 6.8, mats.blocks, 2.5);
@@ -129,7 +135,8 @@ export function buildLevel(): Level {
       c.translate(x + p.x, p.y, z + p.z); push(mats.sand, c);
     }
     const hl = len / 2, along = Math.abs(Math.cos(rot)) > 0.5;
-    colliders.push(new THREE.Box3(new THREE.Vector3(x - (along ? hl : 0.35), 0, z - (along ? 0.35 : hl)), new THREE.Vector3(x + (along ? hl : 0.35), 1.1, z + (along ? 0.35 : hl))));
+    const b = new THREE.Box3(new THREE.Vector3(x - (along ? hl : 0.35), 0, z - (along ? 0.35 : hl)), new THREE.Vector3(x + (along ? hl : 0.35), 1.1, z + (along ? 0.35 : hl)));
+    colliders.push(b); approxColliders.add(b);
   };
   sandbagWall(-6, 4, 5, 0); sandbagWall(6, 9, 5, 0); sandbagWall(-14, 14, 4, Math.PI / 2); sandbagWall(2, 20, 6, 0); sandbagWall(-2, -4, 4, 0);
   for (const [x, z, red] of [[-9, 2, 0], [-9.7, 2.6, 1], [12, 16, 0], [12.7, 16.4, 0], [-18, -2, 1], [3, 29, 0], [-30, 30, 1], [-29.3, 30.5, 0]])
@@ -197,5 +204,5 @@ export function buildLevel(): Level {
   const materials = [...Object.values(mats), groundMat, cMat];
   const spawns = [new THREE.Vector3(0, 0, 32), new THREE.Vector3(-30, 0, 2), new THREE.Vector3(18, 0, -36), new THREE.Vector3(-6, 0, -20)];
   const bounds = new THREE.Box3(new THREE.Vector3(-S, 0, -S), new THREE.Vector3(S, 20, S));
-  return { colliders, shootables, materials, root, spawns, bounds };
+  return { colliders, approxColliders, shootables, materials, root, spawns, bounds };
 }

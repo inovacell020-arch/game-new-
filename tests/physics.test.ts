@@ -98,3 +98,24 @@ describe('Pulo', () => {
     expect(maxY).toBeLessThan(PLAYER.jump ** 2 / (2 * PLAYER.gravity) + 0.05);
   });
 });
+
+describe('Câmera suave', () => {
+  it('renderFeet fica entre o passo anterior e o atual', () => {
+    const w = new PhysicsWorld([], new THREE.Vector3(0, 0, 0));
+    sim(w, 0.5, 60, { forward: 1 });
+    w.update(1 / 240); // meio passo
+    const r = w.renderFeet();
+    const a = w.player.prevFeet, b = w.player.feet;
+    expect(r.z).toBeLessThanOrEqual(Math.max(a.z, b.z) + 1e-9);
+    expect(r.z).toBeGreaterThanOrEqual(Math.min(a.z, b.z) - 1e-9);
+    expect(w.alpha).toBeGreaterThanOrEqual(0);
+    expect(w.alpha).toBeLessThan(1);
+  });
+
+  it('raio no chão informa box null; em caixa informa a caixa', () => {
+    const wall = new THREE.Box3(new THREE.Vector3(-1, 0, -3), new THREE.Vector3(1, 2, -2));
+    const w = new PhysicsWorld([wall], new THREE.Vector3(0, 0, 0));
+    expect(w.raycast(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, -1), 50)!.box).toBe(wall);
+    expect(w.raycast(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0), 50)!.box).toBeNull();
+  });
+});
