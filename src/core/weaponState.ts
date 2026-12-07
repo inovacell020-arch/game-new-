@@ -1,0 +1,60 @@
+// Lógica pura da arma (sem gráficos): cadência, munição e recarga.
+// Separada da parte visual para poder ser testada sem navegador.
+
+export interface WeaponConfig {
+  magSize: number;
+  reserve: number;
+  /** segundos entre tiros */
+  fireInterval: number;
+  /** segundos de recarga */
+  reloadTime: number;
+}
+
+export class WeaponState {
+  ammo: number;
+  reserve: number;
+  trigger = false;
+  private cooldown = 0;
+  private reloadLeft = 0;
+  private held = false;
+
+  constructor(readonly cfg: WeaponConfig) {
+    this.ammo = cfg.magSize;
+    this.reserve = cfg.reserve;
+  }
+
+  get reloading() { return this.reloadLeft > 0; }
+  /** 0..1 progresso da recarga atual */
+  get reloadProgress() { return this.reloading ? 1 - this.reloadLeft / this.cfg.reloadTime : 0; }
+
+  /** Começa a recarga. Retorna false se não faz sentido recarregar. */
+  reload(): boolean {
+    if (this.reloading || this.ammo === this.cfg.magSize || this.reserve === 0) return false;
+    this.reloadLeft = this.cfg.reloadTime;
+    return true;
+  }
+
+  /** Avança o tempo; retorna quantos tiros saíram neste intervalo. */
+  update(dt: number): number {
+    if (this.reloading) {
+      this.reloadLeft -= dt;
+      if (this.reloadLeft > 0) return 0;
+      const take = Math.min(this.cfg.magSize - this.ammo, this.reserve);
+      this.ammo += take; this.reserve -= take; this.reloadLeft = 0;
+      this.cooldown = 0;
+      return 0;
+    }
+    if (!this.trigger) { this.held = false; this.cooldown = Math.max(0, this.cooldown - dt); return 0; }
+    if (!this.held) { this.held = true; this.cooldown = Math.max(0, this.cooldown); }
+    // tiros acontecem nos instantes cooldown, cooldown+intervalo, ... dentro deste quadro:
+    // a cadência não depende do FPS
+    let shots = 0;
+    while (this.cooldown < dt - 1e-9) {
+      if (this.ammo === 0) { this.reload(); break; }
+      this.ammo--; shots++;
+      this.cooldown += this.cfg.fireInterval;
+    }
+    this.cooldown = Math.max(0, this.cooldown - dt);
+    return shots;
+  }
+}

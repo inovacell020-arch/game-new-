@@ -1,0 +1,122 @@
+import * as THREE from 'three';
+import { WeaponState } from '../core/weaponState';
+import type { PhysicsWorld } from '../core/physics';
+import { bulletHole, flashTexture } from '../world/textures';
+
+// Parte visual e sonora da arma: modelo procedural original, balanço,
+// recuo, clarão, som sintetizado e marcas de tiro.
+// Marcas de tiro usam UMA InstancedMesh de tamanho fixo (uma chamada de
+// desenho, nunca cresce): o FPS não cai quanto mais você atira.
+
+export const MAX_DECALS = 128;
+const SPREAD = 0.012;
+
+export class WeaponView {
+  readonly state = new WeaponState({ magSize: 30, reserve: 120, fireInterval: 0.095, reloadTime: 1.6 });
+  readonly model = new THREE.Group();
+  private flash: THREE.Sprite;
+  private flashLight: THREE.PointLight;
+  private flashLife = 0;
+  private recoil = 0;
+  private decals: THREE.InstancedMesh;
+  private decalIdx = 0;
+  private audio?: AudioContext;
+  private noise?: AudioBuffer;
+  /** chamado a cada tiro (ex.: recuo da câmera) */
+  onShot: () => void = () => {};
+  shotsFired = 0;
+
+  constructor(private camera: THREE.PerspectiveCamera, scene: THREE.Scene, private physics: PhysicsWorld) {
+    const body = new THREE.MeshStandardMaterial({ color: 0x1d2024, metalness: 0.7, roughness: 0.4 });
+    const grip = new THREE.MeshStandardMaterial({ color: 0x4a4335, roughness: 0.85 });
+    const accent = new THREE.MeshStandardMaterial({ color: 0x2c6e49, roughness: 0.6, metalness: 0.2 });
+    const add = (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, rx = 0) => {
+      const me = new THREE.Mesh(g, m); me.position.set(x, y, z); me.rotation.x = rx; this.model.add(me);
+    };
+    add(new THREE.BoxGeometry(0.07, 0.09, 0.42), body, 0, 0, 0);                                         // receptor
+    add(new THREE.CylinderGeometry(0.014, 0.014, 0.36, 12).rotateX(Math.PI / 2), body, 0, 0.015, -0.38); // cano
+    add(new THREE.BoxGeometry(0.06, 0.07, 0.2), accent, 0, -0.005, -0.27);                               // guarda-mão
+    add(new THREE.BoxGeometry(0.05, 0.14, 0.07), body, 0, -0.1, -0.02, 0.25);                            // carregador
+    add(new THREE.BoxGeometry(0.045, 0.11, 0.05), grip, 0, -0.09, 0.12, -0.3);                           // empunhadura
+    add(new THREE.BoxGeometry(0.06, 0.08, 0.22), grip, 0, -0.01, 0.3);                                   // coronha
+    add(new THREE.BoxGeometry(0.03, 0.04, 0.1), body, 0, 0.065, 0.02);                                   // mira
+    this.model.scale.setScalar(0.75);
+    camera.add(this.model);
+
+    this.flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: flashTexture(), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+    this.flash.scale.setScalar(0.16); this.flash.position.set(0, 0.015, -0.6); this.flash.visible = false;
+    this.model.add(this.flash);
+    this.flashLight = new THREE.PointLight(0xffb060, 0, 6, 2);
+    this.flashLight.position.set(0, 0.02, -0.65); this.model.add(this.flashLight);
+
+    const dMat = new THREE.MeshStandardMaterial({ map: bulletHole(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, roughness: 1 });
+    this.decals = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.14, 0.14), dMat, MAX_DECALS);
+    this.decals.count = 0;
+    this.decals.frustumCulled = false;
+    this.decals.receiveShadow = true;
+    scene.add(this.decals);
+  }
+
+  get decalCount() { return this.decals.count; }
+
+  setTrigger(on: boolean) { this.state.trigger = on; }
+  reload() { this.state.reload(); }
+
+  private sound() {
+    try {
+      const a = (this.audio ??= new AudioContext());
+      if (!this.noise) {
+        const len = Math.floor(0.18 * a.sampleRate);
+        this.noise = a.createBuffer(1, len, a.sampleRate);
+        const d = this.noise.getChannelData(0);
+        for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+      }
+      const src = a.createBufferSource(); src.buffer = this.noise;
+      const f = a.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 1800 + Math.random() * 800;
+      const g = a.createGain(); g.gain.value = 0.3;
+      src.connect(f).connect(g).connect(a.destination); src.start();
+    } catch { /* som é opcional */ }
+  }
+
+  private fire() {
+    this.recoil = 1; this.flashLife = 0.05; this.shotsFired++;
+    this.flash.material.rotation = Math.random() * Math.PI;
+    this.sound();
+    this.onShot();
+    const dir = new THREE.Vector3((Math.random() - 0.5) * SPREAD, (Math.random() - 0.5) * SPREAD, -1)
+      .applyQuaternion(this.camera.getWorldQuaternion(new THREE.Quaternion()));
+    const origin = this.camera.getWorldPosition(new THREE.Vector3());
+    const hit = this.physics.raycast(origin, dir, 200);
+    if (hit) this.addDecal(hit.point, hit.normal);
+  }
+
+  private addDecal(point: THREE.Vector3, normal: THREE.Vector3) {
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+    q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.random() * Math.PI * 2));
+    const s = 0.7 + Math.random() * 0.6;
+    const m = new THREE.Matrix4().compose(point.clone().addScaledVector(normal, 0.003), q, new THREE.Vector3(s, s, s));
+    this.decals.setMatrixAt(this.decalIdx, m);
+    this.decalIdx = (this.decalIdx + 1) % MAX_DECALS;
+    this.decals.count = Math.min(MAX_DECALS, this.decals.count + 1);
+    this.decals.instanceMatrix.needsUpdate = true;
+  }
+
+  update(dt: number, moveSpeed: number, look: { dx: number; dy: number }) {
+    const shots = this.state.update(dt);
+    for (let i = 0; i < shots; i++) this.fire();
+    this.recoil = Math.max(0, this.recoil - dt * 9);
+    this.flashLife -= dt;
+    const fl = this.flashLife > 0;
+    this.flash.visible = fl; this.flashLight.intensity = fl ? 4 : 0;
+
+    const t = performance.now() / 1000;
+    const r = this.state.reloading ? Math.sin(this.state.reloadProgress * Math.PI) : 0;
+    const sway = Math.min(1, moveSpeed / 7);
+    this.model.position.set(
+      0.19 + Math.sin(t * 9) * 0.008 * sway - THREE.MathUtils.clamp(look.dx * 0.00005, -0.02, 0.02),
+      -0.19 + Math.abs(Math.cos(t * 9)) * 0.008 * sway - r * 0.12 + THREE.MathUtils.clamp(look.dy * 0.00004, -0.02, 0.02),
+      -0.36 + this.recoil * 0.04,
+    );
+    this.model.rotation.set(this.recoil * 0.06 - r * 0.5, 0, r * 0.4);
+  }
+}

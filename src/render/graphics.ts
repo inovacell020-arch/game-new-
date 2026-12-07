@@ -1,0 +1,155 @@
+import * as THREE from 'three';
+import { Sky } from 'three/addons/objects/Sky.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
+import type { Settings } from '../core/settings';
+
+/** metade do tamanho do mapa em metros */
+const MAP_HALF = 41;
+/**
+ * O céu físico do three.js sai muito mais claro que o resto da cena, o que
+ * estoura o bloom e obriga exposição baixa. Escalamos o céu para a mesma
+ * faixa de luz do sol: exposição ~1 e bloom só nas luzes de verdade.
+ */
+const SKY_GAIN = 0.12;
+
+function dimSky(sky: Sky, gain: number) {
+  const m = sky.material;
+  m.uniforms.skyGain = { value: gain };
+  m.fragmentShader = 'uniform float skyGain;\n' + m.fragmentShader.replace('gl_FragColor = vec4( texColor, 1.0 );', 'gl_FragColor = vec4( texColor * skyGain, 1.0 );');
+  if (!m.fragmentShader.includes('texColor * skyGain')) console.warn('Sky: não foi possível ajustar o brilho do céu');
+  m.needsUpdate = true;
+}
+
+// Tudo que é "como a cena aparece": renderizador, céu, sol com sombra,
+// luz do céu (IBL) e pós-processamento.
+//
+// Sombra do sol: o mapa é pequeno (80 x 80 m) e estático, então UMA sombra
+// cobre o mapa inteiro e só é recalculada quando o sol muda
+// (shadowMap.autoUpdate = false). Custo de sombra por quadro: zero.
+// Quando houver personagens, eles ganham uma sombra própria barata.
+
+export class Graphics {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(78, 1, 0.05, 400);
+  private sky = new Sky();
+  private envSky = new Sky();
+  private envScene = new THREE.Scene();
+  private pmrem: THREE.PMREMGenerator;
+  private envRT: THREE.WebGLRenderTarget | null = null;
+  private sun = new THREE.DirectionalLight(0xffffff, 3);
+  private composer: EffectComposer;
+  private gtao: GTAOPass;
+  private bloom: UnrealBloomPass;
+  private smaa: SMAAPass;
+  private fog = new THREE.Fog(0xc8b59b, 45, 260);
+
+  constructor(container: HTMLElement, private settings: Settings) {
+    const r = (this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false }));
+    r.toneMapping = THREE.AgXToneMapping;
+    r.shadowMap.enabled = true;
+    r.shadowMap.type = THREE.PCFShadowMap;
+    r.shadowMap.autoUpdate = false;
+    r.info.autoReset = false;
+    container.appendChild(r.domElement);
+
+    this.scene.add(this.camera);
+    for (const sky of [this.sky, this.envSky]) dimSky(sky, SKY_GAIN);
+    this.sky.scale.setScalar(1000);
+    this.scene.add(this.sky);
+    this.envSky.scale.setScalar(10);
+    this.envScene.add(this.envSky);
+    this.pmrem = new THREE.PMREMGenerator(r);
+
+    const sh = this.sun.shadow, half = MAP_HALF + 4;
+    this.sun.castShadow = true;
+    sh.camera.left = -half; sh.camera.right = half; sh.camera.top = half; sh.camera.bottom = -half;
+    sh.camera.near = 1; sh.camera.far = 200;
+    sh.bias = -0.0004; sh.normalBias = 0.04; sh.radius = 2;
+    sh.mapSize.set(settings.shadowRes, settings.shadowRes);
+    this.scene.add(this.sun, this.sun.target);
+
+    this.composer = new EffectComposer(r);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.gtao = new GTAOPass(this.scene, this.camera, 1, 1);
+    this.gtao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.5, thickness: 1.5, scale: 1.2, samples: 12 });
+    this.gtao.blendIntensity = 0.9;
+    this.composer.addPass(this.gtao);
+    // limiar alto: só as luzes (lâmpadas, clarão do tiro) brilham, não o céu
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.22, 0.25, 4.0);
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new OutputPass());
+    this.smaa = new SMAAPass();
+    this.composer.addPass(this.smaa);
+  }
+
+  /** Atualiza céu, cor/direção do sol e neblina. regenEnv refaz a luz do céu (mais caro). */
+  updateSun(regenEnv = true) {
+    const s = this.settings;
+    const sun = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - s.sunElevation), THREE.MathUtils.degToRad(s.sunAzimuth));
+    for (const sky of [this.sky, this.envSky]) {
+      const u = sky.material.uniforms;
+      u.turbidity.value = 5; u.rayleigh.value = 1.5; u.mieCoefficient.value = 0.003; u.mieDirectionalG.value = 0.8;
+      u.sunPosition.value.copy(sun);
+    }
+    this.sun.position.copy(sun).multiplyScalar(100);
+    this.sun.target.position.set(0, 0, 0);
+    this.sun.updateMatrixWorld(); this.sun.target.updateMatrixWorld();
+    this.renderer.shadowMap.needsUpdate = true;
+    const day = THREE.MathUtils.clamp(s.sunElevation / 40, 0, 1);
+    const color = new THREE.Color(0xff9150).lerp(new THREE.Color(0xfff2e0), day);
+    this.sun.color.copy(color); this.sun.intensity = 1.2 + day * 2.4;
+    this.fog.color.set(0xb9a48a).lerp(new THREE.Color(0xc9d2da), day);
+    if (regenEnv) {
+      this.envRT?.dispose();
+      this.envRT = this.pmrem.fromScene(this.envScene, 0.02);
+      this.scene.environment = this.envRT.texture;
+    }
+    this.scene.environmentIntensity = s.envIntensity;
+  }
+
+  setShadowRes(size: number) {
+    const sh = this.sun.shadow;
+    if (sh.mapSize.x === size && sh.map) return;
+    sh.mapSize.set(size, size);
+    sh.map?.dispose();
+    (sh as unknown as { map: THREE.WebGLRenderTarget | null }).map = null;
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  /** Aplica as configurações atuais (efeitos, sombras, exposição, resolução). */
+  apply(shadowResChanged = false) {
+    const s = this.settings;
+    if (shadowResChanged) this.setShadowRes(s.shadowRes);
+    if (this.sun.castShadow !== s.shadows) {
+      this.sun.castShadow = s.shadows;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    this.gtao.enabled = s.ao; this.bloom.enabled = s.bloom; this.smaa.enabled = s.smaa;
+    this.scene.fog = s.fog ? this.fog : null;
+    this.renderer.toneMappingExposure = s.exposure;
+    this.scene.environmentIntensity = s.envIntensity;
+    return this.resize();
+  }
+
+  resize() {
+    const w = innerWidth, h = innerHeight, dpr = Math.min(devicePixelRatio, this.settings.maxDpr);
+    this.renderer.setPixelRatio(dpr); this.renderer.setSize(w, h);
+    this.composer.setPixelRatio(dpr); this.composer.setSize(w, h);
+    this.camera.aspect = w / h; this.camera.fov = this.settings.fov; this.camera.updateProjectionMatrix();
+    return { width: Math.round(w * dpr), height: Math.round(h * dpr) };
+  }
+
+  render(dt: number) {
+    this.sky.position.copy(this.camera.position);
+    this.renderer.info.reset();
+    this.composer.render(dt);
+  }
+
+  get info() { return this.renderer.info; }
+}
