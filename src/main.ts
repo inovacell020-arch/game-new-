@@ -5,7 +5,10 @@ import { buildLevel } from './world/level';
 import { addSigns } from './world/signs';
 import { PhysicsWorld } from './core/physics';
 import { PLAYER } from './core/player';
-import { WeaponView } from './game/weaponView';
+import { Arsenal } from './game/arsenal';
+import { Effects } from './game/effects';
+import { Sfx } from './game/audio';
+import { Destructibles } from './world/destructibles';
 import { applyPreset, CUSTOM, loadSettings, matchPreset, PRESETS, RANGES, SHADOW_RES, type PresetName, type Settings } from './core/settings';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -23,10 +26,34 @@ const level = buildLevel();
 gfx.scene.add(level.root);
 level.colliders.push(...(await addSigns(level.root)));
 const physics = new PhysicsWorld(level.colliders, level.spawns[0].clone());
-const weapon = new WeaponView(gfx.camera, gfx.scene, physics, level.approxColliders);
+const sfx = new Sfx();
+const effects = new Effects();
+gfx.scene.add(effects.root);
+const destructibles = new Destructibles(level.colliders, level.props);
+gfx.scene.add(destructibles.root);
+const playerBox = new THREE.Box3();
+destructibles.playerBox = () => {
+  const f = physics.player.feet, r = PLAYER.radius;
+  return playerBox.set(new THREE.Vector3(f.x - r, f.y, f.z - r), new THREE.Vector3(f.x + r, f.y + physics.player.height, f.z + r));
+};
+destructibles.onBreak = (e) => {
+  effects.burst(e);
+  const dist = e.center.distanceTo(gfx.camera.position);
+  if (e.kind === 'glass') sfx.impact('glass', dist);
+  else sfx.breakSound(e.kind === 'crate' ? 'wood' : 'barrel', dist);
+};
+// tilintar da cápsula ao bater no chão (só as que caem perto)
+effects.shells.onBounce = (p) => { if (p.distanceToSquared(gfx.camera.position) < 100) sfx.shell(); };
+const weapon = new Arsenal({
+  camera: gfx.camera, physics, effects, sfx, destructibles,
+  surfaces: level.surfaces, noDecal: level.approxColliders,
+});
 gfx.setShadowRes(settings.shadowRes);
 gfx.updateSun();
-const showSize = () => { const r = gfx.resolution; $('res').textContent = `${r.width}×${r.height}`; };
+const showSize = () => {
+  const r = gfx.resolution; $('res').textContent = `${r.width}×${r.height}`;
+  effects.setViewport(r.height, settings.fov);
+};
 const showRes = () => { gfx.apply(); showSize(); };
 showRes();
 addEventListener('resize', showRes);
@@ -55,6 +82,7 @@ fx.add(settings, 'smaa').name('Anti-serrilhado extra (com efeitos)').onChange(()
 fx.add(settings, 'fog').name('Neblina').onChange(() => changed());
 fx.add(settings, 'maxDpr', ...range('maxDpr'), 0.25).name('Escala de resolução').onChange(() => changed());
 fx.add(settings, 'autoRes').name('Resolução automática').onChange(() => changed());
+fx.add(settings, 'cinematic').name('Visual de cinema').onChange(() => { applyCinematic(); save(settings); });
 const lt = gui.addFolder('Luz');
 lt.add(settings, 'sunElevation', ...range('sunElevation'), 1).name('Altura do sol').onChange(() => gfx.updateSun(false)).onFinishChange(() => { gfx.updateSun(); save(settings); });
 lt.add(settings, 'sunAzimuth', ...range('sunAzimuth'), 1).name('Direção do sol').onChange(() => gfx.updateSun(false)).onFinishChange(() => { gfx.updateSun(); save(settings); });
@@ -90,6 +118,7 @@ function lockFailed() {
   else enterDragMode();
 }
 play.addEventListener('click', async () => {
+  sfx.unlock(); // navegadores só liberam som depois de um clique
   $('hint').textContent = '';
   if (!('requestPointerLock' in canvas)) { enterDragMode(); return; }
   try { await canvas.requestPointerLock(); } catch { lockFailed(); }
@@ -118,6 +147,8 @@ addEventListener('keydown', (e) => {
   if (!locked && !dragMode) return;
   keys.add(e.code);
   if (e.code === 'KeyR') weapon.reload();
+  if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') weapon.selectSlot(Number(e.code.slice(5)));
+  if (e.code === 'KeyQ') weapon.quickSwitch();
   if (e.code === 'KeyF' && dragMode) weapon.setTrigger(true);
   if (e.code === 'Escape' && dragMode) { dragMode = false; setPlaying(false); }
   if (['Space', 'KeyC'].includes(e.code)) e.preventDefault();
@@ -125,15 +156,41 @@ addEventListener('keydown', (e) => {
 addEventListener('keyup', (e) => { keys.delete(e.code); if (e.code === 'KeyF') weapon.setTrigger(false); });
 addEventListener('blur', () => { keys.clear(); weapon.setTrigger(false); });
 
-weapon.onShot = () => { pitch = Math.min(1.5, pitch + 0.006); yaw += (Math.random() - 0.5) * 0.004; };
+// roda do mouse: um "clique" = uma arma (trackpads mandam dezenas de eventos seguidos)
+let lastWheel = 0;
+addEventListener('wheel', (e) => {
+  if (!(locked || dragMode) || e.deltaY === 0 || performance.now() - lastWheel < 180) return;
+  lastWheel = performance.now();
+  weapon.cycle(e.deltaY > 0 ? 1 : -1);
+}, { passive: true });
+
+// parte do recuo fica: a mira sobe um pouco a cada tiro (o resto volta pela mola)
+weapon.onShot = (def) => { pitch = Math.min(1.5, pitch + def.kickPitch * 0.3); };
+
+// ---------- Visual de cinema
+function applyCinematic() { document.body.classList.toggle('cinematic', settings.cinematic); }
+{
+  // granulado: uma textura de ruído gerada uma vez
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d')!, img = g.createImageData(128, 128);
+  for (let i = 0; i < img.data.length; i += 4) { const v = Math.random() * 255; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+  g.putImageData(img, 0, 0);
+  $('grain').style.backgroundImage = `url(${c.toDataURL()})`;
+}
+applyCinematic();
 
 // ---------- HUD
-let hudAmmo = -1, hudReserve = -1, hudReload = false;
+let hudAmmo = -1, hudReserve = -1, hudReload = false, hudWeapon = '';
 function updateHud() {
   const s = weapon.state;
+  if (weapon.current !== hudWeapon) {
+    hudWeapon = weapon.current;
+    $('weapon-name').textContent = weapon.def.name;
+    for (const el of $('slots').children) el.classList.toggle('on', Number((el as HTMLElement).dataset.slot) === weapon.def.slot);
+  }
   if (s.ammo !== hudAmmo) $('ammo').textContent = String((hudAmmo = s.ammo));
   if (s.reserve !== hudReserve) $('reserve').textContent = String((hudReserve = s.reserve));
-  if (s.reloading !== hudReload) $('reload').hidden = !(hudReload = s.reloading);
+  if (s.reloading !== hudReload) { $('reload').hidden = !(hudReload = s.reloading); document.body.classList.toggle('reloading', hudReload && settings.preset !== 'Baixo'); }
 }
 
 // ---------- Loop
@@ -159,9 +216,19 @@ gfx.renderer.setAnimationLoop((now) => {
   const b = Math.sin(bob) * 0.03 * Math.min(1, p.speed / PLAYER.run);
   physics.renderFeet(feet);
   gfx.camera.position.set(feet.x, feet.y + p.height - PLAYER.eye + b, feet.z);
-  gfx.camera.rotation.set(pitch, yaw, 0, 'YXZ');
-
+  // a mira é aplicada antes da arma atirar (o tiro sai onde está a mira agora)
+  // e de novo depois, com o recuo deste quadro
+  const aim = () => {
+    const sh = weapon.recoil.shake();
+    gfx.camera.rotation.set(pitch + weapon.recoil.pitch + sh.pitch, yaw + weapon.recoil.yaw + sh.yaw, sh.roll, 'YXZ');
+    gfx.camera.updateMatrixWorld();
+  };
+  aim();
   weapon.update(dt, p.speed, look);
+  aim();
+  if (destructibles.update(dt)) gfx.renderer.shadowMap.needsUpdate = true;
+  effects.motes(gfx.camera.position, dt, settings.cinematic);
+  effects.update(dt);
   look = { dx: 0, dy: 0 };
   updateHud();
   if (gfx.render(dt, rawDt * 1000)) showSize();
@@ -181,4 +248,4 @@ play.disabled = false;
 play.textContent = 'Jogar';
 
 // Gancho para testes automáticos (Playwright) e depuração
-Object.assign(window, { __sfbr: { physics, weapon, settings, gfx, keys, setLook: (y: number, p: number) => { yaw = y; pitch = p; } } });
+Object.assign(window, { __sfbr: { physics, weapon, destructibles, effects, level, settings, gfx, keys, setLook: (y: number, p: number) => { yaw = y; pitch = p; } } });

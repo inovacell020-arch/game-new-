@@ -80,6 +80,41 @@ test('atirar gasta munição, deixa marcas limitadas e não vaza memória', asyn
   expect(after.programs).toBe(before.programs);
 });
 
+test('troca de arma com 1/2/3 e Q', async ({ page }) => {
+  const errors = await start(page);
+  const cur = () => game(page, (g) => (g.weapon as unknown as { current: string }).current);
+  await page.keyboard.press('Digit2');
+  await expect.poll(cur, { timeout: 15_000 }).toBe('shotgun');
+  await expect(page.locator('#weapon-name')).toHaveText('Escopeta C-12');
+  await page.keyboard.press('Digit3');
+  await expect.poll(cur, { timeout: 15_000 }).toBe('pistol');
+  await page.keyboard.press('KeyQ');
+  await expect.poll(cur, { timeout: 15_000 }).toBe('shotgun');
+  expect(errors).toEqual([]);
+});
+
+test('tiro de escopeta quebra a caixa mais próxima', async ({ page }) => {
+  const errors = await start(page);
+  // mira na caixa mais próxima e troca para a escopeta
+  const before = await page.evaluate(`(() => {
+    const g = window.__sfbr, c = g.gfx.camera.position;
+    const crates = g.level.props.crates;
+    let best = null, bd = 1e9;
+    for (const b of crates) { const d = b.distanceToPoint(c); if (d > 2.5 && d < bd) { bd = d; best = b; } }
+    window.__target = best;
+    const t = best.getCenter(c.clone());
+    g.setLook(Math.atan2(-(t.x - c.x), -(t.z - c.z)), Math.atan2(t.y - c.y, Math.hypot(t.x - c.x, t.z - c.z)));
+    g.weapon.selectSlot(2);
+    return g.level.colliders.length;
+  })()`) as number;
+  await expect.poll(() => game(page, (g) => (g.weapon as unknown as { current: string }).current), { timeout: 15_000 }).toBe('shotgun');
+  await page.waitForTimeout(800);
+  await fire(page, 300);
+  await expect.poll(() => page.evaluate('window.__sfbr.destructibles.has(window.__target)'), { timeout: 15_000 }).toBe(false);
+  expect(await page.evaluate('window.__sfbr.level.colliders.length')).toBe(before - 1);
+  expect(errors).toEqual([]);
+});
+
 test('trocar qualidade não quebra nem vaza memória', async ({ page }) => {
   const errors = await start(page);
   await page.keyboard.press('Escape');

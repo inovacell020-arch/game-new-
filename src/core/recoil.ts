@@ -21,11 +21,17 @@ export class Recoil {
   }
 
   update(dt: number) {
-    // mola: puxa o deslocamento de volta a zero
-    this.vPitch += (-this.stiffness * this.pitch - this.damping * this.vPitch) * dt;
-    this.vYaw += (-this.stiffness * this.yaw - this.damping * this.vYaw) * dt;
-    this.pitch += this.vPitch * dt;
-    this.yaw += this.vYaw * dt;
+    // passos fixos pequenos: a mola fica estável mesmo com FPS baixo
+    // (um passo grande de Euler com mola dura explode)
+    const h = 1 / 240;
+    let left = dt;
+    while (left > 1e-9) {
+      const step = Math.min(h, left); left -= step;
+      this.vPitch += (-this.stiffness * this.pitch - this.damping * this.vPitch) * step;
+      this.vYaw += (-this.stiffness * this.yaw - this.damping * this.vYaw) * step;
+      this.pitch += this.vPitch * step;
+      this.yaw += this.vYaw * step;
+    }
     this.trauma = Math.max(0, this.trauma - dt * 1.6);
     this.t += dt;
   }

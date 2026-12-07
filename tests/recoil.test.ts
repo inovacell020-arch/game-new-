@@ -28,3 +28,14 @@ describe('Recuo da câmera', () => {
     expect(Math.abs(s.pitch) + Math.abs(s.yaw) + Math.abs(s.roll)).toBe(0);
   });
 });
+
+describe('Recoil com FPS baixo', () => {
+  it('não explode com passos grandes (10 FPS)', () => {
+    const r = new Recoil();
+    r.kick(0.06, 0.012, 0.6);
+    let peak = 0;
+    for (let i = 0; i < 30; i++) { r.update(0.1); peak = Math.max(peak, Math.abs(r.pitch)); }
+    expect(peak).toBeLessThan(0.2);
+    expect(Math.abs(r.pitch)).toBeLessThan(1e-3);
+  });
+});

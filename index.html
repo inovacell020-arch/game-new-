@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Strike Force BR</title>
-  <meta name="claude:search" content="Strike Force BR é um FPS tático em 3D para navegador. O jogador anda por um pátio portuário com contêineres e um armazém ao entardecer, atira com um fuzil e ajusta a qualidade gráfica num painel. Lembra jogos de tiro em primeira pessoa online.">
+  <meta name="claude:search" content="Strike Force BR é um FPS tático em 3D para navegador. O jogador anda por um pátio portuário com contêineres e um armazém ao entardecer, atira com fuzil, escopeta ou pistola, quebra caixas, barris e vidros, e ajusta a qualidade gráfica num painel. Lembra jogos de tiro em primeira pessoa online.">
   <link rel="icon" href="data:,">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&display=swap" rel="stylesheet">
@@ -13,8 +13,10 @@
 <body>
   <div id="app"></div>
 
+  <div id="cine" aria-hidden="true"><div id="grain"></div></div>
   <div id="hud" aria-hidden="true">
     <div id="crosshair"></div>
+    <div id="weapon-box"><div id="weapon-name">Fuzil R-47</div><div id="slots"><span data-slot="1" class="on">1</span><span data-slot="2">2</span><span data-slot="3">3</span></div></div>
     <div id="ammo-box"><span id="ammo">30</span><span class="sep">/</span><span id="reserve">120</span><div id="reload" hidden>RECARREGANDO</div></div>
     <div id="stats"><b id="fps">0</b> FPS · <span id="ms">0</span> ms · pior <span id="worst">0</span> ms<br><span id="calls">0</span> desenhos · <span id="tris">0</span> triângulos · <span id="res"></span></div>
   </div>
@@ -23,7 +25,7 @@
 
   <section id="menu">
     <div class="card">
-      <p class="kicker">Etapa 1 · Base gráfica</p>
+      <p class="kicker">Etapa 1 · Sensação de tiro</p>
       <h1>Strike Force <span>BR</span></h1>
       <p class="map">Mapa: Porto (fim de tarde)</p>
       <button id="play" disabled>Carregando…</button>
@@ -32,6 +34,7 @@
         <li><kbd>W A S D</kbd> andar</li><li><kbd>Shift</kbd> correr</li>
         <li><kbd>Espaço</kbd> pular</li><li><kbd>C</kbd> agachar</li>
         <li><kbd>Mouse</kbd> mirar e atirar</li><li><kbd>R</kbd> recarregar</li>
+        <li><kbd>1 2 3</kbd> trocar arma</li><li><kbd>Q</kbd> arma anterior</li>
         <li><kbd>Esc</kbd> pausar</li><li><kbd>G</kbd> painel gráfico</li>
       </ul>
     </div>

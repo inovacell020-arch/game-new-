@@ -16,6 +16,8 @@ export interface Settings {
   maxDpr: number;
   /** baixa a resolução sozinho para manter 60 FPS */
   autoRes: boolean;
+  /** cor de cinema (menos saturada, quente), vinheta, granulado e poeira no ar */
+  cinematic: boolean;
   sunElevation: number;
   sunAzimuth: number;
   exposure: number;
@@ -37,7 +39,7 @@ export const CUSTOM = 'Personalizado' as const;
 export const QUALITY_KEYS = ['shadows', 'shadowRes', 'ao', 'bloom', 'smaa', 'maxDpr'] as const;
 
 export const DEFAULT_SETTINGS: Settings = {
-  preset: 'Médio', ...PRESETS.Médio, autoRes: true,
+  preset: 'Médio', ...PRESETS.Médio, autoRes: true, cinematic: true,
   fog: true, sunElevation: 38, sunAzimuth: 140, exposure: 0.85, envIntensity: 0.8, fov: 78, sensitivity: 0.0022,
 };
 
