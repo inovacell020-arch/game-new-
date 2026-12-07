@@ -219,7 +219,9 @@ export function buildLevel(): Level {
     const g = new THREE.PlaneGeometry(sz.x + 1.1, sz.z + 1.1).rotateX(-Math.PI / 2);
     g.translate(ct.x, 0.006, ct.z); blobs.push(g);
   }
-  const blobMat = new THREE.MeshBasicMaterial({ color: 0x000000, alphaMap: T.softRect(), transparent: true, opacity: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, fog: true });
+  // depthWrite + mesma altura: onde duas manchas se cruzam a segunda falha no teste
+  // de profundidade, então elas não somam (não fica preto nas junções).
+  const blobMat = new THREE.MeshBasicMaterial({ color: 0x000000, alphaMap: T.softRect(), transparent: true, opacity: 0.55, depthWrite: true, depthFunc: THREE.LessDepth, polygonOffset: true, polygonOffsetFactor: -1, fog: true });
   const contact = new THREE.Mesh(mergeGeometries(blobs), blobMat);
   blobs.forEach((g) => g.dispose());
   contact.renderOrder = 1;

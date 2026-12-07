@@ -56,10 +56,12 @@ test('o jogador anda com W', async ({ page }) => {
 
 test('atirar gasta munição, deixa marcas limitadas e não vaza memória', async ({ page }) => {
   await start(page);
+  await page.evaluate('window.__sfbr.setLook(0, 0)'); // olhando para o armazém
   await fire(page, 2500);
   const s = await game(page, (g) => ({ ammo: g.weapon.state.ammo, decals: g.weapon.decalCount, shots: g.weapon.shotsFired }));
   expect(s.shots).toBeGreaterThan(2);
   expect(s.ammo).toBe(30 - s.shots);
+  expect(s.decals).toBeGreaterThan(0);
   // segura o gatilho bastante (várias recargas). Cada rajada começa olhando para o mesmo
   // lugar: assim tudo que aparece na tela já foi carregado na 1ª rodada e comparamos
   // a 2ª com a 4ª (crescer = vazamento).

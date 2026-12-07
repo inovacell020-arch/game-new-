@@ -56,6 +56,8 @@ export class Graphics {
   private smaa: SMAAPass;
   private fog = new THREE.Fog(0xc8d2da, 90, 380);
   private size = { width: 1, height: 1, dpr: 1 };
+  /** o composer só é redimensionado quando está em uso */
+  private composerKey = '';
 
   constructor(container: HTMLElement, private settings: Settings) {
     const r = (this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false }));
@@ -152,7 +154,6 @@ export class Graphics {
     const w = innerWidth, h = innerHeight;
     const dpr = Math.max(0.5, Math.min(devicePixelRatio, this.settings.maxDpr) * (this.settings.autoRes ? this.dynRes.scale : 1));
     this.renderer.setPixelRatio(dpr); this.renderer.setSize(w, h);
-    this.composer.setPixelRatio(dpr); this.composer.setSize(w, h);
     this.camera.aspect = w / h; this.camera.fov = this.settings.fov; this.camera.updateProjectionMatrix();
     this.size = { width: Math.round(w * dpr), height: Math.round(h * dpr), dpr };
     return this.size;
@@ -161,7 +162,14 @@ export class Graphics {
   /** Desenha e, se ligado, ajusta a resolução pelo tempo do quadro. Retorna true se a resolução mudou. */
   render(dt: number, frameMs: number) {
     this.renderer.info.reset();
-    if (this.usePost) this.composer.render(dt);
+    if (this.usePost) {
+      const key = `${innerWidth}x${innerHeight}@${this.size.dpr}`;
+      if (key !== this.composerKey) {
+        this.composer.setPixelRatio(this.size.dpr); this.composer.setSize(innerWidth, innerHeight);
+        this.composerKey = key;
+      }
+      this.composer.render(dt);
+    }
     else this.renderer.render(this.scene, this.camera);
     if (this.settings.autoRes && this.dynRes.push(frameMs)) { this.resize(); return true; }
     return false;

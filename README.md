@@ -40,10 +40,24 @@ tests/       testes de lógica (Vitest)
 e2e/         testes no navegador (Playwright)
 ```
 
+## Desempenho (medido)
+
+Mesmo teste nas duas versões: Chrome sem placa de vídeo (renderização por software), 3 vistas fixas, 1280×720.
+
+| Versão | Tempo por quadro |
+| --- | --- |
+| Primeira versão (padrão Alto, AO + bloom + SMAA, resolução 1,5x) | 871 ms |
+| Padrão novo (Médio: sem pós-processamento, MSAA, céu pré-calculado) | 244 ms (3,6x mais rápido) |
+
+Numa placa de vídeo de verdade os números são muito menores; a proporção é o que importa.
+
 ## Decisões técnicas
 
 - **Arte 100% original e gerada por código.** Nenhum arquivo de imagem ou modelo de terceiros: download pequeno e sem problema de licença.
 - **Física em passo fixo (1/120 s).** O jogo se comporta igual a 30 ou 240 FPS e não atravessa paredes quando o FPS cai.
+- **Céu pré-calculado.** O shader do céu (com nuvens) é desenhado uma vez num cubemap e reaproveitado.
+- **Resolução automática.** Baixa a resolução quando o quadro passa de 16,7 ms e volta a subir quando sobra tempo; se a resolução não for o gargalo (tela de 30/50 Hz), desliga sozinha.
+- **Pós-processamento só quando vale.** Baixo/Médio desenham direto com MSAA; bloom a partir do Alto, AO só no Ultra.
 - **Sombra do sol estática.** O mapa é pequeno, então uma sombra de alta resolução cobre tudo e só é recalculada quando o sol muda.
 - **Poucas chamadas de desenho.** Geometria do mapa unida por material, contêineres e marcas de tiro com instâncias. Marcas de tiro têm limite fixo (128), então o FPS não cai com o tempo.
 - **Configurações salvas com validação.** Valor estranho no `localStorage` volta ao padrão em vez de quebrar o jogo.

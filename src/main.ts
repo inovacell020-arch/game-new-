@@ -21,7 +21,7 @@ const settings = loadSettings(readStorage());
 const gfx = new Graphics($('app'), settings);
 const level = buildLevel();
 gfx.scene.add(level.root);
-addSigns(level.root);
+level.colliders.push(...(await addSigns(level.root)));
 const physics = new PhysicsWorld(level.colliders, level.spawns[0].clone());
 const weapon = new WeaponView(gfx.camera, gfx.scene, physics, level.approxColliders);
 gfx.setShadowRes(settings.shadowRes);
@@ -50,7 +50,8 @@ fx.add(settings, 'shadows').name('Sombras').onChange(() => changed());
 fx.add(settings, 'shadowRes', [...SHADOW_RES]).name('Resolução da sombra').onChange(() => changed(true));
 fx.add(settings, 'ao').name('Oclusão de ambiente').onChange(() => changed());
 fx.add(settings, 'bloom').name('Brilho (bloom)').onChange(() => changed());
-fx.add(settings, 'smaa').name('Anti-serrilhado').onChange(() => changed());
+// sem bloom/AO o jogo desenha direto com MSAA (sempre ligado); o SMAA só vale junto com os efeitos
+fx.add(settings, 'smaa').name('Anti-serrilhado extra (com efeitos)').onChange(() => changed());
 fx.add(settings, 'fog').name('Neblina').onChange(() => changed());
 fx.add(settings, 'maxDpr', ...range('maxDpr'), 0.25).name('Escala de resolução').onChange(() => changed());
 fx.add(settings, 'autoRes').name('Resolução automática').onChange(() => changed());
