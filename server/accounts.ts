@@ -1,29 +1,20 @@
 // Contas e amigos no servidor do jogo (rotas /api/auth/* e /api/friends/*).
-// Tudo num arquivo JSON (server-data/contas.json), gravado de forma atômica.
+// Guardado no banco de dados SQLite server-data/contas.db (server/store.ts).
 // Senha: PBKDF2-SHA256 com sal (mesmo src/account/password.ts do navegador), nunca em texto.
 // Sessão: o navegador recebe um token aleatório; aqui só fica o SHA-256 dele, com validade.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
-  cleanEmail, cleanTag, newTag, passwordProblem, REMEMBER_MS, SHORT_MS, TAG_RE,
+  cleanEmail, cleanTag, newTag, passwordProblem, REMEMBER_MS, SHORT_MS,
   type Account, type KV, type RegisterInput, type Result,
 } from '../src/account/accounts';
 import { hashPassword, PBKDF2_ITERATIONS, sameHex } from '../src/account/password';
 import { FRIENDS_KEY, LocalFriends, type PlayerCard } from '../src/account/friends';
 import { cleanName, NAME_MAX, NAME_MIN } from '../src/lobby/profile';
+import { memoryStore, validLinks, type AccountsStore, type Link, type Row } from './store';
 
 type Presence = 'offline' | 'lobby' | 'room' | 'match';
-
-interface Session { h: string; exp: number }
-interface Row {
-  id: string; tag: string; email: string; nick: string;
-  salt: string; hash: string; iter: number; created: number;
-  level: number; sessions: Session[];
-}
-interface Db { v: 1; accounts: Row[]; friends: string | null }
 
 const MAX_ACCOUNTS = 5000;
 const MAX_SESSIONS = 10;
@@ -33,49 +24,39 @@ const pub = (r: Row): Account => ({ id: r.id, tag: r.tag, email: r.email, nick: 
 const fail = (field: Extract<Result, { ok: false }>['field'], message: string): Result => ({ ok: false, field, message });
 
 export class AccountsDb {
-  private db: Db = { v: 1, accounts: [], friends: null };
+  private accounts: Row[];
+  private links: Link[];
 
+  /** store: banco (openStore), arquivo ou memória (testes) */
   constructor(
-    private readonly file: string | null,
+    private readonly store: AccountsStore = memoryStore(),
     private readonly now: () => number = Date.now,
     private readonly iterations = PBKDF2_ITERATIONS,
   ) {
-    if (file && existsSync(file)) {
-      try {
-        const d = JSON.parse(readFileSync(file, 'utf8')) as Partial<Db>;
-        if (Array.isArray(d.accounts)) {
-          this.db.accounts = d.accounts.filter((r) => r && typeof r.id === 'string' && TAG_RE.test(r.tag) && typeof r.email === 'string'
-            && typeof r.nick === 'string' && typeof r.salt === 'string' && typeof r.hash === 'string' && typeof r.iter === 'number');
-          for (const r of this.db.accounts) {
-            if (!Array.isArray(r.sessions)) r.sessions = [];
-            if (typeof r.level !== 'number') r.level = 1;
-          }
-        }
-        if (typeof d.friends === 'string') this.db.friends = d.friends;
-      } catch (e) {
-        // arquivo estragado: guarda uma cópia e começa vazio (não apaga as contas de ninguém)
-        const bad = `${file}.estragado-${Date.now()}`;
-        try { renameSync(file, bad); } catch { /* segue */ }
-        console.error(`Contas: ${file} não pôde ser lido (${(e as Error).message}). Cópia em ${bad}.`);
-      }
-    }
+    const d = store.load();
+    // ID repetido (dado mexido à mão): fica a primeira conta
+    const seen = new Set<string>();
+    this.accounts = d.accounts.filter((r) => !seen.has(r.tag) && seen.add(r.tag));
+    this.links = d.links;
   }
 
-  private save(): void {
-    if (!this.file) return;
-    mkdirSync(dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.tmp`;
-    writeFileSync(tmp, JSON.stringify(this.db));
-    renameSync(tmp, this.file); // troca atômica: nunca fica meio arquivo
+  get storage() { return this.store.kind; }
+  close() { this.store.close(); }
+
+  private saveAccount(r: Row): void { this.store.saveAccount(r); }
+
+  /** Grava a mudança primeiro e só então muda a memória: se o banco falhar, nada fica só na memória. */
+  private commit(r: Row, change: Partial<Row>): void {
+    this.store.saveAccount({ ...r, ...change });
+    Object.assign(r, change);
   }
 
-  get count() { return this.db.accounts.length; }
+  get count() { return this.accounts.length; }
 
   private session(r: Row, remember: boolean): string {
     const token = randomBytes(32).toString('hex');
     const now = this.now();
-    r.sessions = [...r.sessions.filter((s) => s.exp > now), { h: sha(token), exp: now + (remember ? REMEMBER_MS : SHORT_MS) }].slice(-MAX_SESSIONS);
-    this.save();
+    this.commit(r, { sessions: [...r.sessions.filter((s) => s.exp > now), { h: sha(token), exp: now + (remember ? REMEMBER_MS : SHORT_MS) }].slice(-MAX_SESSIONS) });
     return token;
   }
 
@@ -89,8 +70,8 @@ export class AccountsDb {
     const problem = passwordProblem(pw);
     if (problem) return fail('password', problem);
     if (pw.normalize('NFKC') !== str(i.confirm).normalize('NFKC')) return fail('confirm', 'As duas senhas não são iguais.');
-    const taken = () => this.db.accounts.some((a) => a.email === email) ? fail('email', 'Este e-mail já tem conta. Use a aba Entrar.')
-      : this.db.accounts.some((a) => same(a.nick, nick)) ? fail('nick', 'Este apelido já está em uso. Escolha outro.') : null;
+    const taken = () => this.accounts.some((a) => a.email === email) ? fail('email', 'Este e-mail já tem conta. Use a aba Entrar.')
+      : this.accounts.some((a) => same(a.nick, nick)) ? fail('nick', 'Este apelido já está em uso. Escolha outro.') : null;
     const first = taken();
     if (first) return first;
     if (this.count >= MAX_ACCOUNTS) return fail('email', 'O servidor chegou ao limite de contas.');
@@ -100,10 +81,15 @@ export class AccountsDb {
     if (again) return again;
     if (this.count >= MAX_ACCOUNTS) return fail('email', 'O servidor chegou ao limite de contas.');
     const r: Row = {
-      id: randomBytes(16).toString('hex'), tag: newTag(new Set(this.db.accounts.map((a) => a.tag))), email, nick,
+      id: randomBytes(16).toString('hex'), tag: newTag(new Set(this.accounts.map((a) => a.tag))), email, nick,
       salt, hash, iter: this.iterations, created: this.now(), level: 1, sessions: [],
     };
-    this.db.accounts.push(r);
+    this.accounts.push(r);
+    try { this.saveAccount(r); } catch (e) {
+      // banco recusou (ex.: e-mail repetido por outro caminho): não fica conta só na memória
+      this.accounts.pop();
+      throw e;
+    }
     return { ok: true, account: pub(r), token: this.session(r, i.remember === true) };
   }
 
@@ -113,7 +99,7 @@ export class AccountsDb {
     if (!id) return fail('login', 'Digite seu e-mail ou apelido.');
     if (!pw) return fail('password', 'Digite sua senha.');
     const email = id.includes('@') ? cleanEmail(id) : null;
-    const r = this.db.accounts.find((a) => (email ? a.email === email : same(a.nick, id.replace(/\s+/g, ' '))));
+    const r = this.accounts.find((a) => (email ? a.email === email : same(a.nick, id.replace(/\s+/g, ' '))));
     const hash = await hashPassword(pw.slice(0, 256), r?.salt ?? '00'.repeat(16), r?.iter ?? this.iterations);
     if (!r || !sameHex(hash, r.hash)) return fail('login', 'E-mail/apelido ou senha incorretos.');
     return { ok: true, account: pub(r), token: this.session(r, remember === true) };
@@ -123,50 +109,57 @@ export class AccountsDb {
   verify(token: string | null | undefined): Row | null {
     if (!token || !/^[0-9a-f]{64}$/.test(token)) return null;
     const h = sha(token), now = this.now();
-    return this.db.accounts.find((a) => a.sessions.some((s) => s.exp > now && sameHex(s.h, h))) ?? null;
+    return this.accounts.find((a) => a.sessions.some((s) => s.exp > now && sameHex(s.h, h))) ?? null;
   }
 
   logout(token: string): void {
     const r = this.verify(token);
     if (!r) return;
     const h = sha(token);
-    r.sessions = r.sessions.filter((s) => !sameHex(s.h, h));
-    this.save();
+    this.commit(r, { sessions: r.sessions.filter((s) => !sameHex(s.h, h)) });
   }
 
   rename(r: Row, raw: unknown): Result {
     const nick = cleanName(typeof raw === 'string' ? raw : '');
     if (!nick) return fail('nick', `O apelido precisa ter de ${NAME_MIN} a ${NAME_MAX} letras, números, espaço, ponto, _ ou -.`);
-    if (this.db.accounts.some((a) => a.id !== r.id && same(a.nick, nick))) return fail('nick', 'Este apelido já está em uso. Escolha outro.');
-    r.nick = nick;
-    this.save();
+    if (this.accounts.some((a) => a.id !== r.id && same(a.nick, nick))) return fail('nick', 'Este apelido já está em uso. Escolha outro.');
+    this.commit(r, { nick });
     return { ok: true, account: pub(r) };
   }
 
   setLevel(r: Row, level: unknown): void {
     if (typeof level !== 'number' || !Number.isInteger(level) || level < 1 || level > 90 || level === r.level) return;
-    r.level = level;
-    this.save();
+    this.commit(r, { level });
   }
 
-  /** Amigos de quem fez a requisição: as mesmas regras da versão do navegador. */
-  friendsOf(r: Row, presence: (accountId: string) => Presence): LocalFriends {
+  /** Conta pelo ID público (8 dígitos). */
+  byTag(tag: string): Row | undefined { return this.accounts.find((a) => a.tag === tag); }
+
+  /**
+   * Amigos de quem fez a requisição: as mesmas regras da versão do navegador.
+   * Online/onde só aparece para amigos, e para quem buscou pelo ID exato (o ID é passado de propósito).
+   */
+  friendsOf(r: Row, presence: (accountId: string) => Presence, revealTag?: string): LocalFriends {
     const kv: KV = {
-      getItem: (k) => (k === FRIENDS_KEY ? this.db.friends : null),
-      setItem: (k, v) => { if (k === FRIENDS_KEY) { this.db.friends = v; this.save(); } },
+      getItem: (k) => (k === FRIENDS_KEY ? JSON.stringify({ v: 1, links: this.links }) : null),
+      setItem: (k, v) => {
+        if (k !== FRIENDS_KEY) return;
+        let next: Link[];
+        try { next = validLinks((JSON.parse(v) as { links?: unknown }).links); } catch { return; }
+        this.store.saveLinks(next); // grava primeiro: se o banco recusar, a memória não muda
+        this.links = next;
+      },
       removeItem: () => {},
     };
-    const byId = new Map(this.db.accounts.map((a) => [a.id, a]));
-    // só amigos veem se a pessoa está online e onde (estranhos na busca veem "offline")
-    const friendIds = new Set<string>();
-    try {
-      for (const l of (JSON.parse(this.db.friends ?? '{}') as { links?: { a: string; b: string; s: string }[] }).links ?? []) {
-        if (l.s === 'friends' && (l.a === r.id || l.b === r.id)) friendIds.add(l.a === r.id ? l.b : l.a);
-      }
-    } catch { /* sem amigos */ }
-    return new LocalFriends({ directory: () => this.db.accounts.map(pub) }, kv, async () => pub(r), (acc) => {
-      const where = friendIds.has(acc.id) ? presence(acc.id) : 'offline';
-      return { level: byId.get(acc.id)?.level ?? 1, online: where !== 'offline', ...(where !== 'offline' ? { where } : {}) };
+    const byId = new Map(this.accounts.map((a) => [a.id, a]));
+    const friends = new Set<string>();
+    for (const l of this.links) if (l.s === 'friends' && (l.a === r.id || l.b === r.id)) friends.add(l.a === r.id ? l.b : l.a);
+    const byIdTag = revealTag ? this.byTag(revealTag)?.id : undefined;
+    return new LocalFriends({ directory: () => this.accounts.map(pub) }, kv, async () => pub(r), (acc) => {
+      const level = byId.get(acc.id)?.level ?? 1;
+      // amigo: online e onde. Achado pelo ID exato: só se está online. Outros: nada.
+      if (friends.has(acc.id)) { const where = presence(acc.id); return { level, online: where !== 'offline', ...(where !== 'offline' ? { where } : {}) }; }
+      return { level, online: acc.id === byIdTag && presence(acc.id) !== 'offline' };
     });
   }
 }
@@ -219,6 +212,21 @@ class RateLimit {
 /** Rota para o apiRoutes do server/main.ts. Devolve true quando a requisição era dela. */
 export function accountRoutes(db: AccountsDb, presence: (accountId: string) => Presence, now: () => number = Date.now) {
   const limit = new RateLimit(20, 5 * 60_000, now);
+  // busca: 30 por minuto por conta (ninguém fica varrendo IDs para ver quem está online)
+  const searches = new RateLimit(30, 60_000, now);
+  const handle = route(db, presence, limit, searches);
+  return async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
+    try { return await handle(req, res); } catch (e) {
+      // banco ocupado ou com erro: responde 500 em vez de derrubar o servidor (e as partidas)
+      console.error('Contas: erro tratando', req.method, req.url, e);
+      if (!res.headersSent) send(res, 500, { erro: 'O servidor não conseguiu salvar agora. Tente de novo.' });
+      else res.end();
+      return true;
+    }
+  };
+}
+
+function route(db: AccountsDb, presence: (accountId: string) => Presence, limit: RateLimit, searches: RateLimit) {
   return async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
     const url = new URL(req.url ?? '/', 'http://x');
     const path = url.pathname;
@@ -252,13 +260,15 @@ export function accountRoutes(db: AccountsDb, presence: (accountId: string) => P
     if (method === 'POST' && path === '/api/auth/rename') return send(res, 200, db.rename(me, body.nick));
     if (method === 'POST' && path === '/api/auth/level') { db.setLevel(me, body.level); return send(res, 200, { ok: true }); }
 
-    const fr = db.friendsOf(me, presence);
+    const q = (url.searchParams.get('q') ?? '').slice(0, 40);
+    if (path === '/api/friends/search' && !searches.take(me.id)) return send(res, 429, { erro: 'Muitas buscas seguidas. Espere um minuto.' });
+    const fr = db.friendsOf(me, presence, path === '/api/friends/search' ? cleanTag(q) ?? undefined : undefined);
     const target = typeof body.id === 'string' ? body.id : '';
     try {
       if (method === 'GET' && path === '/api/friends/me') return send(res, 200, await fr.me());
       if (method === 'GET' && path === '/api/friends') return send(res, 200, { friends: await fr.friends() });
       if (method === 'GET' && path === '/api/friends/pending') return send(res, 200, await fr.pending());
-      if (method === 'GET' && path === '/api/friends/search') return send(res, 200, { results: await fr.search((url.searchParams.get('q') ?? '').slice(0, 40)) });
+      if (method === 'GET' && path === '/api/friends/search') return send(res, 200, { results: await fr.search(q) });
       if (method === 'POST' && path === '/api/friends/request') return send(res, 200, cleanTag(target) ? await fr.sendRequest(target) : { ok: false, reason: 'ID inválido.' });
       if (method === 'POST' && path === '/api/friends/accept') { await fr.accept(target); return send(res, 200, { ok: true }); }
       if (method === 'POST' && path === '/api/friends/decline') { await fr.decline(target); return send(res, 200, { ok: true }); }

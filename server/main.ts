@@ -17,6 +17,7 @@ import { parseClientMsg, PROTOCOL, SNAP_RATE, WS_PATH, type ServerMsg } from '..
 import { GameServer } from './gameServer';
 import { loadMap } from './maps';
 import { AccountsDb, accountRoutes } from './accounts';
+import { openStore } from './store';
 
 const PORT = Number(process.env.PORTA ?? process.env.PORT ?? 8080);
 const ROOT = resolve(process.env.SFBR_DIST ?? 'dist');
@@ -41,8 +42,9 @@ if (Number(process.env.SFBR_MINUTOS) > 0) game.matchMinutes = Math.min(60, Numbe
 export type ApiRoute = (req: IncomingMessage, res: ServerResponse) => boolean | Promise<boolean>;
 export const apiRoutes: ApiRoute[] = [];
 
-// Contas e amigos (server-data/contas.json; SFBR_DADOS muda a pasta). O WebSocket usa a mesma conta.
-const accountsDb = new AccountsDb(resolve(process.env.SFBR_DADOS ?? 'server-data', 'contas.json'));
+// Contas e amigos no banco server-data/contas.db (SFBR_DADOS muda a pasta). O WebSocket usa a mesma conta.
+const accountsDb = new AccountsDb(openStore(resolve(process.env.SFBR_DADOS ?? 'server-data')));
+console.log(`Contas: ${accountsDb.count} cadastrada(s), guardadas em ${accountsDb.storage === 'sqlite' ? 'banco de dados SQLite' : 'arquivo JSON'}.`);
 game.accountCheck = (token) => { const r = accountsDb.verify(token); return r ? { id: r.id, nick: r.nick } : null; };
 apiRoutes.push(accountRoutes(accountsDb, (id) => game.presenceOf(id)));
 
