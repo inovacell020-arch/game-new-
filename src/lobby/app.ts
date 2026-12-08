@@ -4,7 +4,7 @@
 
 import { catalogEntry, type CatalogEntry, type WeaponClass } from '../core/catalog';
 import { loadLoadout, MAX_GRENADES, saveLoadout, type Loadout } from '../core/loadout';
-import { MAX_LEVEL, PROGRESS_KEY, RANKS, SQUADS, XP_RULES, loadProgress, rankBadge, rankInfo, showPendingRankUp, type Rank } from '../progression';
+import { MAX_LEVEL, PERF_KEYS, PERF_LABELS, PROGRESS_KEY, RANKS, SQUADS, XP_RULES, loadProgress, matchHistory, type HistoryEntry, rankBadge, rankInfo, showPendingRankUp, type Rank } from '../progression';
 import { applyPreset, loadSettings, matchPreset, PRESETS, RANGES, type PresetName, type Settings } from '../core/settings';
 import { CHARACTERS, MAPS, MODES, MY_ID, characterById, findPlayer, createMockRooms, isFull, mapById, mapsForMode, modeById, roomCount, type GameMap, type ModeId, type Player, type Room } from './data';
 import { h, toast, trustedSvg } from './dom';
@@ -173,7 +173,9 @@ export class Lobby {
 
   private renderCharName(): void {
     const c = this.character();
-    this.el.charName.replaceChildren(h('b', {}, c.name), h('small', {}, c.role.toUpperCase()));
+    this.el.charName.replaceChildren(h('small', {}, c.role.toUpperCase()), h('b', {}, c.name), h('i', {}, `“${c.motto}”`));
+    // pequena entrada animada a cada troca
+    this.el.charName.classList.remove('enter'); void this.el.charName.offsetWidth; this.el.charName.classList.add('enter');
   }
 
   private pickCharacter(id: string): void {
@@ -339,39 +341,89 @@ export class Lobby {
 
   // ----- criar sala
 
-  private openCreate(): void { this.open('create'); }
+  /** Rascunho da sala sendo criada (sobrevive a re-renderizações do painel). */
+  private draft: { name: string; mode: ModeId; mapId: string; size: number; locked: boolean; password: string } | null = null;
+
+  private openCreate(): void {
+    this.draft = this.newDraft();
+    this.open('create');
+  }
+
+  private newDraft(): NonNullable<Lobby['draft']> {
+    const mode = modeById(this.profile.mode)!;
+    const mapId = mapsForMode(mode.id).some((m) => m.id === this.profile.mapId) ? this.profile.mapId : mapsForMode(mode.id)[0].id;
+    return { name: `Sala do ${this.profile.name}`.slice(0, ROOM_NAME_MAX), mode: mode.id, mapId, size: mode.sizes.includes(8) ? 8 : mode.sizes[0], locked: false, password: '' };
+  }
 
   private createPanel(): HTMLElement {
-    const name = h('input', { value: `Sala do ${this.profile.name}`.slice(0, ROOM_NAME_MAX), maxlength: ROOM_NAME_MAX, autofocus: true, 'aria-label': 'Nome da sala' });
-    const mode = h('select', { 'aria-label': 'Modo' }, ...MODES.map((m) => h('option', { value: m.id, selected: m.id === this.profile.mode }, m.name)));
-    const map = h('select', { 'aria-label': 'Mapa' });
-    const size = h('select', { 'aria-label': 'Jogadores' });
-    const pass = h('input', { type: 'password', maxlength: 20, placeholder: 'Opcional', 'aria-label': 'Senha' });
-    const fill = () => {
-      const m = mode.value as ModeId, keepMap = map.value || this.profile.mapId;
-      const maps = mapsForMode(m);
-      map.replaceChildren(...maps.map((x) => h('option', { value: x.id, selected: x.id === keepMap }, x.playable ? x.name : `${x.name} (em construção)`)));
-      const sizes = modeById(m)!.sizes;
-      size.replaceChildren(...sizes.map((n) => h('option', { value: n, selected: n === 8 }, modeById(m)!.teams ? `${n} (${n / 2} x ${n / 2})` : String(n))));
-    };
-    mode.addEventListener('change', fill);
-    fill();
-    const form = h('form', { class: 'form' },
-      h('label', {}, 'Nome da sala', name),
-      h('label', {}, 'Modo', mode),
-      h('label', {}, 'Mapa', map),
-      h('label', {}, 'Jogadores', size),
-      h('label', {}, 'Senha', pass),
-      h('div', { class: 'row2' },
-        h('button', { type: 'button', class: 'btn ghost', onclick: () => this.open('rooms') }, 'VOLTAR'),
-        h('button', { type: 'submit', class: 'btn' }, 'CRIAR')));
+    const d = this.draft ??= this.newDraft(), mode = modeById(d.mode)!, map = mapById(d.mapId)!;
+    const redraw = () => this.renderLayer();
+    // nome: atualiza a prévia sem re-renderizar (não perde o cursor)
+    const count = h('small', { class: 'count' }, `${d.name.length}/${ROOM_NAME_MAX}`);
+    const previewName = h('b', {}, d.name.trim() || 'Sem nome');
+    const name = h('input', { value: d.name, maxlength: ROOM_NAME_MAX, autofocus: true, 'aria-label': 'Nome da sala', 'data-focus': 'room-name' });
+    name.addEventListener('input', () => {
+      d.name = name.value;
+      count.textContent = `${d.name.length}/${ROOM_NAME_MAX}`;
+      previewName.textContent = d.name.trim() || 'Sem nome';
+    });
+    const dice = h('button', { type: 'button', class: 'icon-btn dice', 'aria-label': 'Sortear nome', title: 'Sortear nome', 'data-focus': 'dice',
+      onclick: () => { d.name = ROOM_IDEAS[Math.floor(Math.random() * ROOM_IDEAS.length)]; redraw(); } }, svgIcon(DICE, 'ic'));
+    const modes = h('div', { class: 'mode-cards', role: 'radiogroup', 'aria-label': 'Modo' }, ...MODES.map((m) =>
+      h('button', { type: 'button', role: 'radio', 'aria-checked': String(m.id === d.mode), class: `mode-card${m.id === d.mode ? ' on' : ''}`, 'data-focus': `mode-${m.id}`,
+        onclick: () => {
+          d.mode = m.id;
+          if (!mapById(d.mapId)!.modes.includes(m.id)) d.mapId = mapsForMode(m.id)[0].id;
+          if (!m.sizes.includes(d.size)) d.size = m.sizes.includes(8) ? 8 : m.sizes[0];
+          redraw();
+        } },
+      modeIcon(m.id), h('b', {}, m.name), h('small', {}, m.description))));
+    const maps = h('div', { class: 'map-strip', role: 'radiogroup', 'aria-label': 'Mapa' }, ...MAPS.map((m) => {
+      const ok = m.modes.includes(d.mode);
+      return h('button', { type: 'button', role: 'radio', 'aria-checked': String(m.id === d.mapId), class: `map-mini${m.id === d.mapId ? ' on' : ''}`, disabled: !ok, 'data-focus': `map-${m.id}`,
+        title: ok ? m.description : `Não tem ${mode.name}`, onclick: () => { d.mapId = m.id; redraw(); } },
+      trustedSvg(mapThumbSvg(m), 'thumb'), h('span', {}, m.name), !m.playable && h('em', { class: 'tag' }, 'EM CONSTRUÇÃO'));
+    }));
+    const sizes = h('div', { class: 'seg sizes', role: 'radiogroup', 'aria-label': 'Jogadores' }, ...mode.sizes.map((n) =>
+      h('button', { type: 'button', role: 'radio', 'aria-checked': String(n === d.size), class: n === d.size ? 'on' : '', 'data-focus': `size-${n}`,
+        onclick: () => { d.size = n; redraw(); } }, mode.teams ? `${n / 2} x ${n / 2}` : `${n}`)));
+    const pass = h('input', { type: 'password', maxlength: 20, placeholder: 'Senha da sala', 'aria-label': 'Senha', value: d.password, 'data-focus': 'pass' });
+    pass.addEventListener('input', () => { d.password = pass.value; });
+    const lock = h('button', { type: 'button', role: 'switch', 'aria-checked': String(d.locked), class: `switch${d.locked ? ' on' : ''}`, 'data-focus': 'lock',
+      onclick: () => { d.locked = !d.locked; redraw(); } }, h('i', {}), d.locked ? 'Sala com senha' : 'Sala aberta');
+    // prévia ao vivo: como a sala vai aparecer na lista
+    const half = mode.teams ? d.size / 2 : d.size;
+    const dots = (cls: string) => h('div', { class: `dots ${cls}` }, ...Array.from({ length: half }, (_, i) => h('i', { class: i === 0 && cls !== 'b' ? 'me' : '' })));
+    const preview = h('aside', { class: 'room-preview' },
+      trustedSvg(mapThumbSvg(map), 'thumb'),
+      h('div', { class: 'rp-body' },
+        h('small', {}, mode.name.toUpperCase()),
+        h('div', { class: 'rp-name' }, d.locked ? lockIcon() : null, previewName),
+        h('p', { class: 'muted' }, `${map.name} · ${map.size}${map.playable ? '' : ' · em construção'}`),
+        mode.teams
+          ? h('div', { class: 'vs' }, h('span', {}, 'ALFA'), dots('a'), h('em', {}, 'VS'), dots('b'), h('span', {}, 'BRAVO'))
+          : h('div', { class: 'vs' }, dots('ffa')),
+        h('p', { class: 'muted' }, `1/${d.size} jogadores · você é o dono`)));
+    const form = h('form', { class: 'create-form' },
+      h('div', { class: 'cf-main' },
+        h('label', { class: 'field' }, h('span', {}, 'Nome da sala ', count), h('span', { class: 'name-row' }, name, dice)),
+        h('div', { class: 'field' }, h('span', {}, 'Modo'), modes),
+        h('div', { class: 'field' }, h('span', {}, 'Mapa'), maps),
+        h('div', { class: 'field' }, h('span', {}, 'Jogadores'), sizes),
+        h('div', { class: 'field' }, lock, d.locked ? pass : null)),
+      h('div', { class: 'cf-side' }, preview,
+        h('div', { class: 'row2' },
+          h('button', { type: 'button', class: 'btn ghost', onclick: () => this.open('rooms') }, 'VOLTAR'),
+          h('button', { type: 'submit', class: 'btn' }, 'CRIAR SALA'))));
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      const res = createRoom(this.rooms, { name: name.value, mode: mode.value as ModeId, mapId: map.value, maxPlayers: Number(size.value), password: pass.value }, this.me());
+      if (d.locked && !d.password.trim()) { toast('Digite a senha ou deixe a sala aberta.', 'warn'); pass.focus(); return; }
+      const res = createRoom(this.rooms, { name: d.name, mode: d.mode, mapId: d.mapId, maxPlayers: d.size, password: d.locked ? d.password : '' }, this.me());
       if (!res.ok) { toast(res.reason, 'warn'); return; }
+      this.draft = null;
       this.enterRoom(res.rooms, res.room);
     });
-    return this.panelShell('Criar sala', [form], { onClose: () => this.open('rooms') });
+    return this.panelShell('Criar sala', [form], { wide: true, onClose: () => this.open('rooms') });
   }
 
   // ----- dentro da sala
@@ -614,10 +666,17 @@ export class Lobby {
       h('ul', {},
         h('li', {}, h('b', {}, `${R.perMinute} XP`), ` por minuto jogado (conta até ${R.maxMinutes} min)`),
         h('li', {}, 'Vitória vale o tempo inteiro, empate ', h('b', {}, `${Math.round(R.factor.draw * 100)}%`), ', derrota ', h('b', {}, `${Math.round(R.factor.loss * 100)}%`)),
-        h('li', {}, h('b', {}, `+${R.perKill}`), ' por abate e ', h('b', {}, `+${R.perObjective}`), ` por objetivo (bomba, etc.), até +${R.maxBonus} por partida`),
+        h('li', {}, 'Desempenho (até ', h('b', {}, `+${R.maxBonus}`), ' por partida):',
+          h('ul', {},
+            h('li', {}, h('b', {}, `+${R.perKill}`), ' por abate, ', h('b', {}, `+${R.perHeadshot}`), ' extra se for na cabeça'),
+            h('li', {}, h('b', {}, `+${R.perAssist}`), ' por assistência, ', h('b', {}, `+${R.perObjective}`), ' por objetivo (bomba, etc.)'),
+            h('li', {}, 'Precisão: até ', h('b', {}, `+${R.maxAccuracy}`), ` (com ${R.minShotsForAccuracy}+ tiros)`),
+            h('li', {}, '1º no placar ', h('b', {}, `+${R.mvp}`), ', 2º e 3º ', h('b', {}, `+${R.top3}`), ' (4+ jogadores)'))),
         h('li', {}, 'Primeira vitória do dia: tempo vale ', h('b', {}, `${R.firstWinMultiplier}x`)),
         h('li', { class: 'bad' }, 'Abandonar partida: ', h('b', {}, `−${R.leavePenalty} XP`), ' (nunca desce de patente)')),
-      h('p', { class: 'muted' }, 'O XP chega quando a partida termina. Por enquanto o jogo ainda não conta as partidas (vem na próxima atualização).'));
+      h('p', { class: 'muted' }, 'O XP chega quando a partida termina.'),
+      h('h3', {}, 'Últimas partidas'),
+      this.historyList(matchHistory(10)));
     // lista de todas as patentes, agrupadas
     const list = h('div', { class: 'rank-list', 'aria-label': 'Todas as patentes' });
     // um bloco por grupo: o título fixo (sticky) fica só dentro do próprio grupo
@@ -635,13 +694,30 @@ export class Lobby {
     return this.panelShell('Patentes', [hero, h('div', { class: 'rank-body' }, rules, list)], { wide: true });
   }
 
+  private historyList(list: HistoryEntry[]): HTMLElement {
+    if (!list.length) return h('p', { class: 'muted' }, 'Nenhuma partida ainda. Jogue uma para começar a subir de patente.');
+    const RES: Record<HistoryEntry['result'], string> = { win: 'Vitória', draw: 'Empate', loss: 'Derrota', leave: 'Abandonou' };
+    const when = (ms: number) => new Date(ms).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    return h('ol', { class: 'history' }, ...list.map((e) => {
+      const perf = e.detail ? PERF_KEYS.filter((k) => e.detail!.xp.perf[k] > 0).map((k) => `${PERF_LABELS[k]} +${e.detail!.xp.perf[k]}`).join(' · ') : '';
+      const st = e.detail?.stats;
+      return h('li', { class: `h-${e.result}` },
+        h('span', { class: 'h-res' }, RES[e.result]),
+        h('span', { class: 'h-info' },
+          h('small', {}, when(e.at)),
+          st ? h('small', {}, `${st.kills} abates · ${st.assists} assist.${st.accuracyPct !== null ? ` · ${st.accuracyPct}% acerto` : ''}${st.place ? ` · ${st.place}º lugar` : ''}`) : null,
+          perf ? h('small', { class: 'h-perf' }, perf) : null),
+        h('b', { class: e.xp < 0 ? 'neg' : '' }, `${e.xp > 0 ? '+' : e.xp < 0 ? '−' : ''}${Math.abs(e.xp).toLocaleString('pt-BR')} XP`));
+    }));
+  }
+
   // ----- personagens
 
   private charactersPanel(): HTMLElement {
     return this.panelShell('Personagem', [h('div', { class: 'char-grid' }, ...CHARACTERS.map((c) => {
       const on = c.id === this.profile.characterId;
       return h('button', { class: `char-tile${on ? ' on' : ''}`, 'aria-pressed': String(on), onclick: () => this.pickCharacter(c.id), style: `--c:#${c.colors.accent.toString(16).padStart(6, '0')}` },
-        h('b', {}, c.name), h('small', {}, c.role));
+        h('b', {}, c.name), h('small', {}, c.role), h('i', {}, c.motto));
     })), h('p', { class: 'muted' }, 'Modelos provisórios. Visual definitivo vem depois.')], { onClose: () => this.open('none') });
   }
 
@@ -685,6 +761,20 @@ export class Lobby {
     removeEventListener('storage', this.onStorage);
     this.preview?.dispose();
   }
+}
+
+const DICE = 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm3 3.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm8 8a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm-4-4a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z';
+const ROOM_IDEAS = ['Só na faca', 'Bonde do Porto', 'Mira de ouro', 'Sem perdão', 'Treino pesado', 'Noite de caça', 'Último de pé', 'Fogo cruzado', 'Linha de frente', 'Vem pro x1'];
+
+/** Ícones simples dos modos (formas próprias). */
+function modeIcon(id: ModeId): SVGSVGElement {
+  const d: Record<ModeId, string> = {
+    tdm: 'M4 5h6v6H4zm10 8h6v6h-6zM10 8h4v2h-4zm0 6h4v2h-4z',
+    bomb: 'M12 6a7 7 0 1 1-.01 0zM15 3l3 3-2 1-2-2z',
+    elim: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zm0 3a6 6 0 1 0 0 12 6 6 0 0 0 0-12zm-1 5h2v2h-2z',
+    ffa: 'M12 2l2.5 6.5L21 9l-5 4.5L17.5 21 12 17l-5.5 4L8 13.5 3 9l6.5-.5z',
+  };
+  return svgIcon(d[id], 'ic mode-ic');
 }
 
 const TIER_NAMES: Record<string, string> = {

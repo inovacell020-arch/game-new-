@@ -8,6 +8,34 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type { CatalogEntry } from '../core/catalog';
 import type { Character } from './data';
 import { gunShape } from './gunArt';
+import { Choreographer, READY, type SupportTarget } from './pose';
+
+const DOWN = new THREE.Vector3(0, -1, 0);
+const UPPER_ARM = 0.3, FOREARM = 0.3;
+const HIP_Y = 0.95;
+/** ponto do bolso de pente no colete (espaço do corpo) */
+const POUCH = new THREE.Vector3(0.13, 1.08, 0.22);
+const CHEST = new THREE.Vector3(0.06, 1.3, 0.2);
+
+/**
+ * IK de dois ossos: cotovelo para o ombro S alcançar o alvo T.
+ * `pole` diz para onde o cotovelo dobra. Escreve o cotovelo em `out`.
+ */
+export function solveElbow(S: THREE.Vector3, T: THREE.Vector3, a: number, b: number, pole: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+  const dir = out.subVectors(T, S);
+  const d = THREE.MathUtils.clamp(dir.length(), 1e-4, a + b - 1e-4);
+  dir.normalize();
+  const cosA = THREE.MathUtils.clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
+  const sinA = Math.sqrt(1 - cosA * cosA);
+  const bend = _tmp.copy(pole).addScaledVector(dir, -pole.dot(dir));
+  if (bend.lengthSq() < 1e-8) bend.set(0, -1, 0).addScaledVector(dir, dir.y);
+  bend.normalize();
+  return out.multiplyScalar(a * cosA).addScaledVector(bend, a * sinA).add(S);
+}
+const _tmp = new THREE.Vector3();
+const _v = new THREE.Vector3(), _w = new THREE.Vector3();
+
+interface Arm { shoulder: THREE.Vector3; upper: THREE.Group; fore: THREE.Group; pole: THREE.Vector3; elbow: THREE.Vector3; target: THREE.Vector3 }
 
 const MAX_DPR = 1.5;
 const CAM_DIST = 6.4;
@@ -37,6 +65,13 @@ export class CharacterPreview {
   private readonly root = new THREE.Group(); // gira (arrastar)
   private readonly body = new THREE.Group(); // respira
   private readonly head = new THREE.Group();
+  private readonly upper = new THREE.Group(); // tronco para cima (inclina e abaixa)
+  private readonly anchors = { grip: new THREE.Object3D(), guard: new THREE.Object3D(), mag: new THREE.Object3D() };
+  private arms: Arm[] = [];
+  private readonly choreo = new Choreographer();
+  // pose atual (segue a pose-alvo suavemente)
+  private readonly cur = { gunPos: new THREE.Vector3(...READY.gunPos), gunRot: new THREE.Vector3(...READY.gunRot), headYaw: READY.headYaw, headPitch: READY.headPitch, lean: 0, crouch: 0, support: new THREE.Vector3() };
+  private supportInit = false;
   private readonly mats: Mats;
   private readonly gunHolder = new THREE.Group();
   private gunGeos: THREE.BufferGeometry[] = [];
@@ -133,12 +168,14 @@ export class CharacterPreview {
       this.part(leg, this.geo(0.17, 0.11, 0.28, 0.04), dark, 0, -0.9, 0.04);
       b.add(leg);
     }
+    const u = this.upper;
+    b.add(u);
     // tronco, colete e cinto
-    this.part(b, this.geo(0.44, 0.54, 0.25, 0.06), suit, 0, 1.22, 0);
-    this.part(b, this.geo(0.48, 0.4, 0.32, 0.05), vest, 0, 1.2, 0);
-    this.part(b, this.geo(0.16, 0.05, 0.02, 0.008), accent, -0.12, 1.3, 0.165); // faixa de identificação no peito
-    for (const x of [-0.13, 0, 0.13]) this.part(b, this.geo(0.1, 0.13, 0.06, 0.015), dark, x, 1.1, 0.18); // bolsos
-    this.part(b, this.geo(0.46, 0.07, 0.28, 0.02), dark, 0, 0.97, 0);
+    this.part(u, this.geo(0.44, 0.54, 0.25, 0.06), suit, 0, 1.22, 0);
+    this.part(u, this.geo(0.48, 0.4, 0.32, 0.05), vest, 0, 1.2, 0);
+    this.part(u, this.geo(0.16, 0.05, 0.02, 0.008), accent, -0.12, 1.3, 0.165); // faixa de identificação no peito
+    for (const x of [-0.13, 0, 0.13]) this.part(u, this.geo(0.1, 0.13, 0.06, 0.015), dark, x, 1.1, 0.18); // bolsos
+    this.part(u, this.geo(0.46, 0.07, 0.28, 0.02), dark, 0, 0.97, 0);
     // cabeça
     this.head.position.set(0, 1.5, 0);
     this.part(this.head, this.track(new THREE.CylinderGeometry(0.06, 0.07, 0.08, 12)), skin, 0, 0.02, 0);
@@ -149,28 +186,23 @@ export class CharacterPreview {
     this.part(this.head, this.geo(0.27, 0.025, 0.27, 0.01), dark, 0, 0.17, 0);
     this.part(this.head, this.geo(0.19, 0.045, 0.04, 0.015), accent, 0, 0.15, 0.11); // óculos
     this.part(this.head, this.geo(0.2, 0.07, 0.05, 0.02), dark, 0, 0.06, 0.1); // máscara
-    b.add(this.head);
-    // braços segurando a arma na frente do peito
-    const arm = (s: number, upperX: number, upperZ: number, foreX: number): void => {
-      const sh = new THREE.Group();
-      sh.position.set(0.29 * s, 1.42, 0);
-      sh.rotation.set(upperX, 0, upperZ * s);
-      this.part(sh, this.geo(0.13, 0.12, 0.14, 0.04), vest, 0, -0.03, 0); // ombreira
-      this.part(sh, this.geo(0.11, 0.3, 0.12), suit, 0, -0.16, 0);
-      const el = new THREE.Group();
-      el.position.y = -0.3;
-      el.rotation.x = foreX;
-      this.part(el, this.geo(0.1, 0.28, 0.11), suit, 0, -0.13, 0);
-      this.part(el, this.geo(0.09, 0.09, 0.1, 0.03), dark, 0, -0.3, 0); // luva
-      sh.add(el);
-      b.add(sh);
-    };
-    arm(1, -0.25, 0.12, -1.25);
-    arm(-1, -0.6, -0.55, -0.95);
+    u.add(this.head);
+    // braços: segmentos que a IK aponta a cada quadro (as mãos ficam presas na arma)
+    for (const side of [-1, 1]) {
+      const shoulder = new THREE.Vector3(0.29 * side, 1.42, 0.02);
+      this.part(u, this.geo(0.14, 0.13, 0.15, 0.045), vest, shoulder.x, shoulder.y - 0.02, shoulder.z); // ombreira
+      const upperArm = new THREE.Group(), fore = new THREE.Group();
+      this.part(upperArm, this.geo(0.11, UPPER_ARM, 0.12), suit, 0, -UPPER_ARM / 2, 0);
+      this.part(fore, this.geo(0.1, FOREARM - 0.04, 0.11), suit, 0, -(FOREARM - 0.04) / 2, 0);
+      this.part(fore, this.geo(0.085, 0.07, 0.1, 0.03), accent, 0, -FOREARM + 0.05, 0); // punho
+      this.part(fore, this.geo(0.09, 0.1, 0.1, 0.035), dark, 0, -FOREARM, 0); // luva
+      u.add(upperArm, fore);
+      // mão do gatilho (lado -x) dobra para baixo e para fora; a de apoio, para baixo
+      const pole = side < 0 ? new THREE.Vector3(-0.7, -1, -0.3) : new THREE.Vector3(0.5, -1, -0.2);
+      this.arms.push({ shoulder, upper: upperArm, fore, pole, elbow: new THREE.Vector3(), target: new THREE.Vector3() });
+    }
     // arma equipada (trocada por setWeapon)
-    this.gunHolder.position.set(0.05, 1.06, 0.3);
-    this.gunHolder.rotation.set(0.05, 0.5, 0.25);
-    b.add(this.gunHolder);
+    u.add(this.gunHolder);
   }
 
   setCharacter(c: Character): void {
@@ -208,6 +240,13 @@ export class CharacterPreview {
     if (s.mag === 'tube') box(0.035, 0.035, s.barrel * 0.8, dark, -h / 2 + 0.005, z0 + s.body + s.barrel * 0.4);
     if (s.scope) box(0.05, 0.05, Math.max(0.14, s.body * 0.45), dark, h / 2 + 0.04, z0 + s.body * 0.45);
     const zEnd = z0 + s.body;
+    // pontos onde as mãos seguram (a IK leva as mãos até eles)
+    const gripZ = z0 + s.body * (s.bullpup ? 0.6 : 0.3);
+    this.anchors.grip.position.set(-0.03, -h / 2 - 0.06, gripZ);
+    this.anchors.guard.position.set(0.03, -h / 2 - 0.03, Math.min(zEnd + s.barrel * 0.3, gripZ + 0.32));
+    this.anchors.mag.position.set(0.03, -h / 2 - 0.1, magZ);
+    this.gunHolder.add(this.anchors.grip, this.anchors.guard, this.anchors.mag);
+    this.choreo.play('inspect'); // trocou de arma: confere a nova
     if (s.barrel > 0) {
       const cyl = new THREE.CylinderGeometry(0.015, 0.015, s.barrel, 8);
       this.gunGeos.push(cyl);
@@ -287,14 +326,56 @@ export class CharacterPreview {
       if (Math.abs(this.shift - this.shiftTarget) < 1e-3) this.shift = this.shiftTarget;
       this.applyShift();
     }
-    const breath = Math.sin(t * 1.6);
-    this.body.position.y = breath * 0.006;
-    this.body.scale.set(1 + breath * 0.004, 1, 1 + breath * 0.004);
-    this.head.rotation.y = Math.sin(t * 0.45) * 0.18;
-    this.head.rotation.x = Math.sin(t * 0.7) * 0.03;
+    this.animate(dt, t);
     (this.ring.material as THREE.MeshBasicMaterial).opacity = 0.4 + 0.15 * Math.sin(t * 2);
     this.renderer.render(this.scene, this.camera);
   };
+
+  /** Segue a pose da coreografia e prende as mãos na arma (IK). */
+  private animate(dt: number, t: number): void {
+    const target = this.choreo.update(dt);
+    const k = 1 - Math.exp(-7 * dt), c = this.cur;
+    c.gunPos.lerp(_v.set(...target.gunPos), k);
+    c.gunRot.lerp(_v.set(...target.gunRot), k);
+    c.headYaw += (target.headYaw - c.headYaw) * k;
+    c.headPitch += (target.headPitch - c.headPitch) * k;
+    c.lean += (target.lean - c.lean) * k;
+    c.crouch += (target.crouch - c.crouch) * k;
+    // respiração e balanço do peso
+    const breath = Math.sin(t * 1.6), sway = Math.sin(t * 0.55);
+    const lean = c.lean + sway * 0.012;
+    this.upper.rotation.z = lean;
+    this.upper.position.set(Math.sin(lean) * HIP_Y, HIP_Y - Math.cos(lean) * HIP_Y - c.crouch + breath * 0.005, 0);
+    this.gunHolder.position.copy(c.gunPos).y += breath * 0.004;
+    this.gunHolder.rotation.set(c.gunRot.x + breath * 0.01, c.gunRot.y, c.gunRot.z);
+    this.head.rotation.set(c.headPitch + Math.sin(t * 0.7) * 0.02, c.headYaw + Math.sin(t * 0.45) * 0.06, 0);
+    // mãos
+    this.upper.updateMatrixWorld(true);
+    const [trigger, support] = this.arms;
+    this.toUpper(this.anchors.grip, trigger.target);
+    const want = this.supportPoint(target.support, _w);
+    if (!this.supportInit) { this.cur.support.copy(want); this.supportInit = true; }
+    this.cur.support.lerp(want, 1 - Math.exp(-9 * dt));
+    support.target.copy(this.cur.support);
+    for (const arm of this.arms) {
+      solveElbow(arm.shoulder, arm.target, UPPER_ARM, FOREARM, arm.pole, arm.elbow);
+      arm.upper.position.copy(arm.shoulder);
+      arm.upper.quaternion.setFromUnitVectors(DOWN, _v.subVectors(arm.elbow, arm.shoulder).normalize());
+      arm.fore.position.copy(arm.elbow);
+      arm.fore.quaternion.setFromUnitVectors(DOWN, _v.subVectors(arm.target, arm.elbow).normalize());
+    }
+  }
+
+  /** Posição de um ponto da arma no espaço do tronco. */
+  private toUpper(o: THREE.Object3D, out: THREE.Vector3): THREE.Vector3 {
+    return this.upper.worldToLocal(o.getWorldPosition(out));
+  }
+
+  private supportPoint(s: SupportTarget, out: THREE.Vector3): THREE.Vector3 {
+    if (s === 'pouch') return out.copy(POUCH);
+    if (s === 'chest') return out.copy(CHEST);
+    return this.toUpper(s === 'mag' ? this.anchors.mag : this.anchors.guard, out);
+  }
 
   dispose(): void {
     this.renderer.setAnimationLoop(null);

@@ -29,9 +29,12 @@ export interface GameMap {
 }
 
 export interface Character {
+  /** id fixo (salvo no navegador); o nome pode mudar */
   id: string;
   name: string;
   role: string;
+  /** frase curta de apresentação */
+  motto: string;
   colors: { suit: number; vest: number; skin: number; accent: number };
 }
 
@@ -103,9 +106,9 @@ export const MAPS: readonly GameMap[] = [
 ];
 
 export const CHARACTERS: readonly Character[] = [
-  { id: 'raio', name: 'Raio', role: 'Assalto', colors: { suit: 0x3a4237, vest: 0x5b6148, skin: 0xb07a4f, accent: 0xf2b233 } },
-  { id: 'sombra', name: 'Sombra', role: 'Atirador', colors: { suit: 0x1e2024, vest: 0x34373d, skin: 0x7a4f33, accent: 0x6fb7d6 } },
-  { id: 'brasa', name: 'Brasa', role: 'Suporte', colors: { suit: 0x4a3127, vest: 0x6e4b35, skin: 0xd6a77a, accent: 0xff6a3d } },
+  { id: 'raio', name: 'Trovão', role: 'Assalto', motto: 'Entra primeiro. Sai por último.', colors: { suit: 0x3a4237, vest: 0x5b6148, skin: 0xb07a4f, accent: 0xf2b233 } },
+  { id: 'sombra', name: 'Víbora', role: 'Atirador de elite', motto: 'Um tiro. Silêncio.', colors: { suit: 0x1e2024, vest: 0x34373d, skin: 0x7a4f33, accent: 0x6fb7d6 } },
+  { id: 'brasa', name: 'Vulcão', role: 'Suporte pesado', motto: 'Ninguém fica para trás.', colors: { suit: 0x4a3127, vest: 0x6e4b35, skin: 0xd6a77a, accent: 0xff6a3d } },
 ];
 
 export const modeById = (id: string): GameMode | undefined => MODES.find((m) => m.id === id);

@@ -13,9 +13,11 @@ test('lobby: criar sala, ficar pronto e abrir o jogo', async ({ page }) => {
   // criar sala no Porto, modo Todos contra Todos, sozinho: pode iniciar na hora
   await page.getByRole('button', { name: 'CRIAR SALA' }).first().click();
   await page.getByLabel('Nome da sala').fill('<b>teste</b>');
-  await page.getByLabel('Modo', { exact: true }).selectOption('ffa');
-  await page.getByLabel('Mapa', { exact: true }).selectOption('porto');
-  await page.getByRole('button', { name: 'CRIAR', exact: true }).click();
+  await page.getByRole('radio', { name: /Todos contra Todos/ }).click();
+  await page.getByRole('radio', { name: /^Porto/ }).click();
+  await page.getByRole('radio', { name: '8', exact: true }).click();
+  await expect(page.locator('.room-preview')).toContainText('<b>teste</b>'); // prévia ao vivo, como texto
+  await page.getByRole('dialog', { name: 'Criar sala' }).getByRole('button', { name: 'CRIAR SALA' }).click();
   const view = page.locator('.room-view');
   await expect(view).toBeVisible();
   await expect(view.locator('h2')).toContainText('<b>teste</b>'); // texto, não HTML
