@@ -8,7 +8,7 @@ import { PLAYER } from './core/player';
 import { Arsenal } from './game/arsenal';
 import { loadLoadout } from './core/loadout';
 import { GrenadeSim, type LiveGrenade } from './core/grenades';
-import { SMOKE_TIME } from './core/weapons';
+import { GRENADES, SMOKE_TIME, type GrenadeDef } from './core/weapons';
 import { buildGun, type GunModel } from './game/gunModels';
 import { Effects } from './game/effects';
 import { Sfx } from './game/audio';
@@ -16,9 +16,15 @@ import { Destructibles } from './world/destructibles';
 import { lampEffects } from './world/lighting';
 import { Combat, PLAYER_RESPAWN } from './game/combat';
 import { yawTo } from './core/bots';
-import { reportMatchEnd, type MatchResult } from './progression';
+import { loadProgress, rankInfo, reportLeave, reportMatchEnd, type MatchResult } from './progression';
+import { OnlineGame } from './game/online';
+import { NetClient } from './net/client';
+import { readLaunch } from './lobby/launch';
+import { loadProfile, PROFILE_KEY } from './lobby/profile';
+import { isOnlineMode } from './net/protocol';
+import type { HitZone } from './core/bots';
 import { TEAMS, loadTeam, rivalOf, saveTeam, teamById, type TeamId } from './core/team';
-import { accounts } from './account/accounts';
+import { accountsApi } from './account/remote';
 import { OWNER_KEY } from './account/profileData';
 import { applyPreset, CUSTOM, loadSettings, matchPreset, PRESETS, RANGES, SHADOW_RES, type PresetName, type Settings } from './core/settings';
 
@@ -30,7 +36,7 @@ const $ = (id: string) => document.getElementById(id)!;
 let accountId: string | null = null;
 const ownsData = () => { try { return accountId !== null && localStorage.getItem(OWNER_KEY) === accountId; } catch { return false; } };
 const backToLobby = () => location.replace(($('home') as HTMLAnchorElement).href);
-void accounts().current().then((a) => {
+void accountsApi().then((api) => api.current()).then((a) => {
   accountId = a?.id ?? null;
   if (!ownsData()) backToLobby(); // sem login, ou dados de outra conta: o lobby resolve
 }, backToLobby);
@@ -127,20 +133,70 @@ function finishTraining() {
     reportMatchEnd({ result, secondsPlayed: Math.round(trainingSeconds), kills: combat.kills, headshots, shotsFired: weapon.shotsFired, shotsHit });
   } catch { /* sem armazenamento: só volta */ }
 }
-$('home').addEventListener('click', finishTraining);
+$('home').addEventListener('click', () => { if (online) leaveOnline(); else finishTraining(); });
+
+// online: sair no meio da partida conta como abandono (perde XP, ver patentes)
+let onlineDone = false, onlineSeconds = 0;
+function leaveOnline() {
+  if (!online || onlineDone) return;
+  onlineDone = true;
+  if (online.started && !online.over && ownsData()) { try { reportLeave(); } catch { /* sem armazenamento */ } }
+  online.quit();
+}
+addEventListener('pagehide', () => leaveOnline());
+function finishOnline(players: number, me: { kills: number; assists: number; headshots: number } | undefined, result: MatchResult) {
+  if (onlineDone) return;
+  onlineDone = true;
+  const place = me ? online!.board.findIndex((b) => b === me) + 1 : players;
+  // outra aba trocou de conta: o progresso guardado agora é de outra pessoa
+  if (ownsData()) try {
+    reportMatchEnd({ result, secondsPlayed: Math.round(onlineSeconds), kills: me?.kills ?? combat.kills, assists: me?.assists ?? 0, headshots: me?.headshots ?? headshots,
+      shotsFired: weapon.shotsFired, shotsHit, place: place || players, players });
+  } catch { /* sem armazenamento: só volta */ }
+  weapon.setTrigger(false);
+  document.exitPointerLock?.();
+  setTimeout(() => { location.href = './lobby.html'; }, 9000);
+}
 
 // ?bots=0 desliga os bots (usado nos testes automáticos de outras partes do jogo)
 combat.enabled = new URLSearchParams(location.search).get('bots') !== '0';
+
+// ---------- Partida online (aberta pelo lobby com o servidor ligado: ?online=1)
+const launch = readLaunch(location.search);
+const online = launch && new URLSearchParams(location.search).get('online') === '1' && isOnlineMode(launch.mode)
+  ? new OnlineGame({
+    net: new NetClient({ name: loadProfile(readKey(PROFILE_KEY)).name, level: rankInfo(loadProgress().xp).level }),
+    roomId: launch.roomId, scene: gfx.scene, camera: gfx.camera, physics, combat, effects, sfx, surfaces: level.surfaces,
+    showNade: (id, from, vel) => { const g = GRENADES[id]; if (g) spawnNade(g, from, vel); },
+    confirmedHit: (zone, killed, shot) => { countHit(zone, killed, shot); showHitmarker(zone, killed); if (killed) $('kills').textContent = String(combat.kills); },
+    notice: (k, t) => notice(k, t),
+    finished: (end, me, result) => finishOnline(end.board.length, me, result),
+  })
+  : null;
+if (online) {
+  combat.enabled = false; combat.remote = true;
+  const k = document.querySelector('#menu .kicker');
+  if (k) k.textContent = `Online · ${launch!.mode === 'tdm' ? 'Equipe vs Equipe' : 'Todos contra Todos'} · sala ${launch!.roomId}`;
+}
+function readKey(k: string) { try { return localStorage.getItem(k); } catch { return null; } }
 // armas escolhidas no Armazém do lobby
 const weapon = new Arsenal({
   camera: gfx.camera, viewCamera: gfx.viewCamera, physics, effects, sfx, destructibles,
-  surfaces: level.surfaces, noDecal: level.approxColliders, targets: combat.targets,
+  surfaces: level.surfaces, noDecal: level.approxColliders, targets: online ? online.targets : combat.targets,
 }, loadLoadout());
 let hitTimer = 0, headshots = 0, shotsHit = 0, lastHitShot = -1;
-weapon.onHit = (zone, killed) => {
+function countHit(zone: HitZone, killed: boolean, shot = weapon.shotsFired) {
   // precisão: conta tiros que acertaram (vários bagos da escopeta = um tiro)
-  if (weapon.shotsFired !== lastHitShot) { lastHitShot = weapon.shotsFired; shotsHit++; }
+  if (shot !== lastHitShot) { lastHitShot = shot; shotsHit++; }
   if (killed && zone === 'head') headshots++;
+}
+weapon.onHit = (zone, killed) => {
+  // online: quem confirma o acerto é o servidor (online.confirmedHit)
+  if (online) return;
+  countHit(zone, killed);
+  showHitmarker(zone, killed);
+};
+function showHitmarker(zone: HitZone, killed: boolean) {
   const hm = $('hitmarker');
   hm.className = killed ? 'kill' : zone === 'head' ? 'head' : '';
   hm.animate([{ opacity: 1 }, { opacity: 0 }], { duration: killed ? 450 : 220, easing: 'ease-out' });
@@ -155,13 +211,18 @@ const spareModels = new Map<string, GunModel[]>();
 const flashEl = $('flashbang'), veil = $('smoke-veil');
 weapon.onThrow = (g, from, dir, soft) => {
   const vel = dir.clone().multiplyScalar(soft ? 6 : 15).add(new THREE.Vector3(0, soft ? 1 : 2.6, 0)).addScaledVector(physics.player.velocity, 0.7);
+  const live = spawnNade(g, from, vel);
+  online?.threw(g.id, live.pos, vel);
+};
+function spawnNade(g: GrenadeDef, from: THREE.Vector3, vel: THREE.Vector3) {
   const live = grenadeSim.throw(g, from, vel);
   const m = spareModels.get(g.id)?.pop() ?? buildGun(g.id);
   m.group.position.copy(live.pos);
   m.group.visible = true;
   gfx.scene.add(m.group);
   thrown.set(live.id, m);
-};
+  return live;
+}
 const toEye = new THREE.Vector3(), camFwd = new THREE.Vector3();
 function detonate(g: LiveGrenade) {
   const m = thrown.get(g.id)!;
@@ -268,7 +329,7 @@ const play = $('play') as HTMLButtonElement;
 
 function setPlaying(on: boolean) {
   menu.hidden = on;
-  if (on && !greeted) { greeted = true; notice(`Treino · ${level.mood} · time ${teamById(team)!.name}`, `2 bots ${rivalOf(team).name} estão caçando você`); }
+  if (on && !greeted && !online) { greeted = true; notice(`Treino · ${level.mood} · time ${teamById(team)!.name}`, `2 bots ${rivalOf(team).name} estão caçando você`); }
   if (on) openPanel(null);
   document.body.classList.toggle('playing', on);
   if (!on) { keys.clear(); weapon.setTrigger(false); weapon.setAim(false); }
@@ -342,6 +403,7 @@ addEventListener('mousemove', (e) => {
   look.dx += e.movementX; look.dy += e.movementY;
 });
 addEventListener('keydown', (e) => {
+  if (online && e.code === 'Tab') { e.preventDefault(); online.showBoard(true); }
   if (!locked && !dragMode) return;
   keys.add(e.code);
   if (e.code === 'Escape' && dragMode) { dragMode = false; setPlaying(false); }
@@ -352,7 +414,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyQ') weapon.quickSwitch();
   if (e.code === 'KeyF' && dragMode) weapon.setTrigger(true);
 });
-addEventListener('keyup', (e) => { keys.delete(e.code); if (e.code === 'KeyF') weapon.setTrigger(false); });
+addEventListener('keyup', (e) => { if (e.code === 'Tab') online?.showBoard(false); keys.delete(e.code); if (e.code === 'KeyF') weapon.setTrigger(false); });
 addEventListener('blur', () => { keys.clear(); weapon.setTrigger(false); weapon.setAim(false); });
 
 // roda do mouse: um "clique" = uma arma (trackpads mandam dezenas de eventos seguidos)
@@ -365,6 +427,7 @@ addEventListener('wheel', (e) => {
 
 // parte do recuo fica: a mira sobe um pouco a cada tiro (o resto volta pela mola)
 weapon.onShot = (def) => {
+  online?.shot(def, weapon.shotsFired);
   pitch = Math.min(1.5, pitch + def.kickPitch * 0.3);
   // tiro faz barulho: os bots vêm conferir (com supressor, não escutam)
   if (!def.suppressed) combat.heardShot(physics.player.feet);
@@ -474,13 +537,17 @@ gfx.renderer.setAnimationLoop((now) => {
   if (Math.abs(gfx.camera.fov - fov) > 1e-3) { gfx.camera.fov = fov; gfx.camera.updateProjectionMatrix(); }
   aim();
   // pausado: granadas no ar também param (ninguém se fere sem poder reagir)
-  if (playing) grenadeSim.update(dt, grenadeEvents);
+  if (playing || online) grenadeSim.update(dt, grenadeEvents);
   for (const g of grenadeSim.live) {
     const m = thrown.get(g.id);
     if (m) { m.group.position.copy(g.pos); m.group.rotation.copy(g.spin); }
   }
   // menu aberto / pausado: os bots também param (ninguém leva tiro sem poder reagir)
   if (playing) { combat.update(dt, (bot, out) => out.copy(bot.body.feet)); if (combat.enabled) trainingSeconds += rawDt; }
+  if (online) {
+    online.update(dt, { yaw, pitch, weapon: weapon.current });
+    if (online.started && !online.over) onlineSeconds += rawDt;
+  }
   if (destructibles.update(dt)) gfx.renderer.shadowMap.needsUpdate = true;
   effects.motes(gfx.camera.position, dt, settings.cinematic);
   effects.update(dt);
@@ -509,5 +576,10 @@ gfx.renderer.setAnimationLoop((now) => {
 play.disabled = false;
 play.textContent = 'Jogar';
 
+if (online) {
+  online.net.connect().then(() => online.enter(loadLoadout()))
+    .catch((e: Error) => { $('hint').textContent = `Sem servidor online: ${e.message} Volte ao lobby.`; });
+}
+
 // Gancho para testes automáticos (Playwright) e depuração
-Object.assign(window, { __sfbr: { physics, weapon, grenadeSim, destructibles, effects, level, combat, settings, gfx, keys, setLook: (y: number, p: number) => { yaw = y; pitch = p; } } });
+Object.assign(window, { __sfbr: { online, physics, weapon, grenadeSim, destructibles, effects, level, combat, settings, gfx, keys, setLook: (y: number, p: number) => { yaw = y; pitch = p; } } });

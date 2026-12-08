@@ -47,14 +47,14 @@ describe('cadastro', () => {
     expect(await reg(store, { password: '123', confirm: '123' })).toMatchObject({ ok: false, field: 'password' });
     expect(await reg(store, { password: '      ', confirm: '      ' })).toMatchObject({ ok: false, field: 'password' });
     expect(await reg(store, { confirm: 'outra123' })).toMatchObject({ ok: false, field: 'confirm' });
-    expect(store.count()).toBe(0);
+    expect(await store.count()).toBe(0);
   });
   it('e-mail e apelido não repetem (apelido sem diferenciar maiúsculas)', async () => {
     const { store } = setup();
     await reg(store);
     expect(await reg(store, { nick: 'Outro' })).toMatchObject({ ok: false, field: 'email' });
     expect(await reg(store, { email: 'x@y.com', nick: 'BIEL' })).toMatchObject({ ok: false, field: 'nick' });
-    expect(store.count()).toBe(1);
+    expect(await store.count()).toBe(1);
   });
   it('cada conta ganha um ID público de 8 dígitos, único e que não muda', async () => {
     const { local, store } = setup();
@@ -127,7 +127,7 @@ describe('entrar e lembrar login', () => {
     const { local, store } = setup();
     local.setItem(ACCOUNTS_KEY, '{lixo');
     local.setItem(SESSION_KEY, 'lixo');
-    expect(store.count()).toBe(0);
+    expect(await store.count()).toBe(0);
     expect(await store.current()).toBeNull();
     expect(await reg(store)).toMatchObject({ ok: true });
   });
@@ -136,8 +136,8 @@ describe('entrar e lembrar login', () => {
     const a = await reg(store);
     await reg(store, { email: 'b@b.com', nick: 'Outro' });
     if (!a.ok) throw new Error();
-    expect(store.rename(a.account.id, 'outro')).toMatchObject({ ok: false, field: 'nick' });
-    expect(store.rename(a.account.id, 'Gabriel')).toMatchObject({ ok: true, account: { nick: 'Gabriel' } });
+    expect(await store.rename(a.account.id, 'outro')).toMatchObject({ ok: false, field: 'nick' });
+    expect(await store.rename(a.account.id, 'Gabriel')).toMatchObject({ ok: true, account: { nick: 'Gabriel' } });
     expect(await store.login('gabriel', 'segredo1', false)).toMatchObject({ ok: true });
   });
 });
@@ -181,5 +181,23 @@ describe('sessões em várias abas', () => {
   it('senha e confirmação iguais em formas Unicode diferentes são aceitas', async () => {
     const { store } = setup();
     expect(await reg(store, { password: 'café123', confirm: 'café123' })).toMatchObject({ ok: true });
+  });
+});
+
+describe('sem crypto.subtle (jogo aberto pelo IP da rede, http)', () => {
+  it('a versão em JS dá o mesmo hash e o cadastro/entrada funcionam', async () => {
+    const salt = Buffer.from('salt').toString('hex');
+    const viaSubtle = await hashPassword('password', salt, 1000);
+    const real = globalThis.crypto.subtle;
+    Object.defineProperty(globalThis.crypto, 'subtle', { value: undefined, configurable: true });
+    try {
+      expect(await hashPassword('password', salt, 1000)).toBe(viaSubtle);
+      const { store } = setup();
+      expect(await reg(store)).toMatchObject({ ok: true });
+      expect(await store.current()).toMatchObject({ nick: 'Biel' });
+      expect(await store.login('biel', 'segredo1', true)).toMatchObject({ ok: true });
+    } finally {
+      Object.defineProperty(globalThis.crypto, 'subtle', { value: real, configurable: true });
+    }
   });
 });

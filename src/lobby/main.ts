@@ -2,7 +2,8 @@
 import './lobby.css';
 import { Lobby, type LobbySession } from './app';
 import { h } from './dom';
-import { accounts } from '../account/accounts';
+import { accountsApi, RemoteAccounts } from '../account/remote';
+import { loadProgress, rankInfo } from '../progression';
 import { showAuth } from '../account/authScreen';
 import { playIntro } from '../account/intro';
 import { activateAccount, deactivateAccount, OWNER_KEY } from '../account/profileData';
@@ -24,12 +25,12 @@ function notice(title: string, text: string, button?: { label: string; onclick: 
 }
 
 async function start(): Promise<void> {
-  // contas precisam de criptografia do navegador: só existe em https ou localhost
-  if (!globalThis.crypto?.subtle) {
-    notice('Endereço sem segurança', 'Abra o jogo por https:// ou por http://localhost para entrar na conta. Pelo IP da rede (http://192.168...) o navegador bloqueia a proteção da senha.');
+  // sorteio seguro (sal e token) existe até em http; o hash tem versão em JS quando falta crypto.subtle
+  if (!globalThis.crypto?.getRandomValues) {
+    notice('Navegador sem suporte', 'Este navegador é antigo demais para entrar na conta. Use o Google Chrome atualizado.');
     return;
   }
-  const store = accounts();
+  const store = await accountsApi();
   // abertura com o nome do jogo (enquanto isso já confere se o login está lembrado)
   const remembered = store.current().catch(() => null);
   await playIntro(root);
@@ -37,10 +38,12 @@ async function start(): Promise<void> {
   const account = (await remembered) ?? (await showAuth(root, store));
   const kv = storage();
   if (kv) activateAccount(kv, account);
+  // contas no servidor: os amigos veem o nível da patente (o progresso ainda fica neste navegador)
+  if (store instanceof RemoteAccounts) void store.reportLevel(rankInfo(loadProgress().xp).level);
   const session: LobbySession = {
     account,
-    rename: (nick) => {
-      const r = store.rename(account.id, nick);
+    rename: async (nick) => {
+      const r = await store.rename(account.id, nick);
       if (r.ok) session.account = r.account;
       return r;
     },
@@ -60,6 +63,8 @@ async function start(): Promise<void> {
       { label: 'USAR ESTA ABA', onclick: () => location.reload() });
   });
   lobby = new Lobby(root, session);
+  // aberto pelo servidor do modo online: salas de verdade (sem servidor, segue com as de exemplo)
+  void lobby.goOnline();
 }
 
 start().catch(() => notice('Não deu para abrir', 'O navegador bloqueou o armazenamento do jogo. Tente sair do modo anônimo ou liberar cookies e dados de sites.',

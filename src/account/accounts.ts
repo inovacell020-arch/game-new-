@@ -43,6 +43,21 @@ export interface Account { id: string; tag: string; email: string; nick: string 
 export type Field = 'email' | 'nick' | 'password' | 'confirm' | 'login';
 export type Result = { ok: true; account: Account } | { ok: false; field: Field; message: string };
 
+/**
+ * O que a tela de conta e o lobby usam. Duas versões: AccountStore (só neste navegador)
+ * e RemoteAccounts (remote.ts, no servidor do jogo, vale entre PCs). Escolha: accountsApi().
+ */
+export interface AccountsApi {
+  /** true = contas no servidor do jogo */
+  readonly remote: boolean;
+  count(): Promise<number>;
+  register(i: RegisterInput): Promise<Result>;
+  login(identifier: string, password: string, remember: boolean): Promise<Result>;
+  current(): Promise<Account | null>;
+  logout(): Promise<void>;
+  rename(accountId: string, nick: string): Promise<Result>;
+}
+
 export interface RegisterInput { email: string; nick: string; password: string; confirm: string; remember: boolean }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/;
@@ -118,7 +133,8 @@ export interface AccountStoreOptions {
   iterations?: number;
 }
 
-export class AccountStore {
+export class AccountStore implements AccountsApi {
+  readonly remote = false;
   private readonly local: KV;
   private readonly session: KV;
   private readonly now: () => number;
@@ -138,7 +154,7 @@ export class AccountStore {
   }
   private write(list: StoredAccount[]): void { this.local.setItem(ACCOUNTS_KEY, JSON.stringify({ v: 1, accounts: list })); }
 
-  count(): number { return this.read().length; }
+  async count(): Promise<number> { return this.read().length; }
 
   async register(i: RegisterInput): Promise<Result> {
     const email = cleanEmail(i.email);
@@ -242,7 +258,9 @@ export class AccountStore {
   directory(): Account[] { return this.read().map(pub); }
 
   /** Troca o apelido (mesmas regras do cadastro, sem repetir o de outra conta). */
-  rename(accountId: string, raw: string): Result {
+  async rename(accountId: string, raw: string): Promise<Result> { return this.renameSync(accountId, raw); }
+
+  renameSync(accountId: string, raw: string): Result {
     const nick = cleanName(raw);
     if (!nick) return fail('nick', `O apelido precisa ter de ${NAME_MIN} a ${NAME_MAX} letras, números, espaço, ponto, _ ou -.`);
     const list = this.read();
@@ -253,19 +271,4 @@ export class AccountStore {
     this.write(list);
     return { ok: true, account: pub(acc) };
   }
-}
-
-const memory = (): KV => {
-  const m = new Map<string, string>();
-  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, String(v)), removeItem: (k) => void m.delete(k) };
-};
-/** Armazenamento do navegador; se estiver bloqueado (modo privado restrito), usa memória. */
-function browserKV(kind: 'localStorage' | 'sessionStorage'): KV {
-  try { const s = globalThis[kind]; s.getItem('x'); return s; } catch { return memory(); }
-}
-
-let shared: AccountStore | null = null;
-/** A loja de contas do navegador (uma só para a página). */
-export function accounts(): AccountStore {
-  return (shared ??= new AccountStore({ local: browserKV('localStorage'), session: browserKV('sessionStorage') }));
 }
