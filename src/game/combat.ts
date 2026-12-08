@@ -164,6 +164,7 @@ export class Combat {
     const eye = this.d.camera.position;
     this.d.sfx.shot('rifle', from.distanceTo(eye));
     this.d.effects.muzzle(from, dir, false);
+    this.d.effects.flash(from, 5, 0.05, 6, 0xffa850);
     // a visão do bot é checada poucas vezes por segundo: confere de novo na hora do tiro
     if (hit && this.world.los(from, eye)) { this.hurtPlayer(damage, from, b.name); return; }
     // errou: a bala segue e bate no cenário; se passar perto da cabeça, zune

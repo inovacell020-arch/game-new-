@@ -147,7 +147,8 @@ export class Graphics {
     const s = this.settings;
     const sun = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - s.sunElevation), THREE.MathUtils.degToRad(s.sunAzimuth));
     const u = this.sky.material.uniforms;
-    u.turbidity.value = 3.5; u.rayleigh.value = 1.2; u.mieCoefficient.value = 0.003; u.mieDirectionalG.value = 0.8;
+    // mie baixo: brilho em volta do sol menor (pedido: menos raios/ofuscamento)
+    u.turbidity.value = 3; u.rayleigh.value = 1.2; u.mieCoefficient.value = 0.0012; u.mieDirectionalG.value = 0.72;
     u.cloudCoverage.value = 0.35; u.cloudDensity.value = 0.5;
     u.sunPosition.value.copy(sun);
     this.cubeCam.update(this.renderer, this.skyScene); // fundo: 6 desenhos do céu, só agora

@@ -67,23 +67,24 @@ function poolTexture(size = 128) {
 }
 
 /** lamps: posição da lâmpada de cada poste */
-export function lampEffects(lamps: THREE.Vector3[], color = 0xffe9cc) {
+export function lampEffects(lamps: THREE.Vector3[], pools2: THREE.Vector3[] = [], color = 0xffe9cc) {
   const group = new THREE.Group();
   if (!lamps.length) return { group, dispose() {} };
   const cones: THREE.BufferGeometry[] = [], pools: THREE.BufferGeometry[] = [];
   for (const l of lamps) {
     const h = l.y - 0.1;
-    cones.push(new THREE.CylinderGeometry(0.22, 2.6, h, 20, 1, true).translate(l.x, h / 2, l.z));
+    cones.push(new THREE.CylinderGeometry(0.2, 1.9, h, 14, 1, true).translate(l.x, h / 2, l.z));
     pools.push(new THREE.PlaneGeometry(7, 7).rotateX(-Math.PI / 2).translate(l.x, 0.012, l.z));
   }
+  for (const l of pools2) pools.push(new THREE.PlaneGeometry(9, 9).rotateX(-Math.PI / 2).translate(l.x, 0.012, l.z));
   const height = lamps[0].y - 0.1;
   const coneMat = new THREE.ShaderMaterial({
     vertexShader: coneVert, fragmentShader: coneFrag, transparent: true, depthWrite: false,
-    blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: true,
-    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uColor: { value: new THREE.Color(color) }, uOpacity: { value: 0.2 }, uHeight: { value: height } }]),
+    blending: THREE.AdditiveBlending, side: THREE.FrontSide, fog: true, // só a face de fora: metade do custo
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uColor: { value: new THREE.Color(color) }, uOpacity: { value: 0.09 }, uHeight: { value: height } }]),
   });
   const poolMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(color).multiplyScalar(1.1), map: poolTexture(), transparent: true, depthWrite: false,
+    color: new THREE.Color(color).multiplyScalar(0.8), map: poolTexture(), transparent: true, depthWrite: false,
     blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2,
     fog: false, // aditivo: a neblina somaria cinza no quadrado todo
   });

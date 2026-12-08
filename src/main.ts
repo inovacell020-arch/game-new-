@@ -12,6 +12,7 @@ import { Destructibles } from './world/destructibles';
 import { lampEffects } from './world/lighting';
 import { Combat, PLAYER_RESPAWN } from './game/combat';
 import { yawTo } from './core/bots';
+import { reportMatchEnd, type MatchResult } from './progression';
 import { applyPreset, CUSTOM, loadSettings, matchPreset, PRESETS, RANGES, SHADOW_RES, type PresetName, type Settings } from './core/settings';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -27,7 +28,7 @@ const settings = loadSettings(readStorage());
 const gfx = new Graphics($('app'), settings);
 const level = buildLevel();
 gfx.scene.add(level.root);
-gfx.scene.add(lampEffects(level.lamps).group);
+gfx.scene.add(lampEffects(level.lamps, level.pools).group);
 gfx.setFog(level.look.fogColor, level.look.fogDensity);
 level.colliders.push(...(await addSigns(level.root)));
 const physics = new PhysicsWorld(level.colliders, level.spawns[0].clone());
@@ -93,6 +94,19 @@ const combat = new Combat({
   },
 });
 gfx.scene.add(combat.views.root);
+// ---------- Voltar ao lobby (casinha do topo e botão do menu)
+// O treino contra bots ainda não tem fim de partida: sair conta como o fim dele e dá
+// XP pelo tempo e pelos abates (vitória se abateu mais do que morreu). Quando houver
+// partidas de verdade, sair no meio delas passa a usar reportLeave (perde XP).
+let trainingSeconds = 0, reported = false;
+function finishTraining() {
+  if (reported || !combat.enabled || (trainingSeconds < 10 && combat.kills === 0)) return;
+  reported = true;
+  const result: MatchResult = combat.kills > combat.deaths ? 'win' : combat.kills === combat.deaths ? 'draw' : 'loss';
+  try { reportMatchEnd({ result, secondsPlayed: Math.round(trainingSeconds), kills: combat.kills }); } catch { /* sem armazenamento: só volta */ }
+}
+for (const id of ['home', 'leave-menu']) $(id).addEventListener('click', finishTraining);
+
 // ?bots=0 desliga os bots (usado nos testes automáticos de outras partes do jogo)
 combat.enabled = new URLSearchParams(location.search).get('bots') !== '0';
 const weapon = new Arsenal({
@@ -338,7 +352,7 @@ gfx.renderer.setAnimationLoop((now) => {
   weapon.update(dt, p.speed, look);
   aim();
   // menu aberto / pausado: os bots também param (ninguém leva tiro sem poder reagir)
-  if (playing) combat.update(dt, (bot, out) => out.copy(bot.body.feet));
+  if (playing) { combat.update(dt, (bot, out) => out.copy(bot.body.feet)); if (combat.enabled) trainingSeconds += rawDt; }
   if (destructibles.update(dt)) gfx.renderer.shadowMap.needsUpdate = true;
   effects.motes(gfx.camera.position, dt, settings.cinematic);
   effects.update(dt);

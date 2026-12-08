@@ -55,7 +55,6 @@ export class Arsenal {
   private slideKick = 0;
   private flash: THREE.Sprite;
   private flashLight: THREE.PointLight;
-  private worldFlash: THREE.PointLight;
   private flashScale = 1;
   private flashBase = 1;
   private kickRoll = 0;
@@ -92,10 +91,6 @@ export class Arsenal {
     this.flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: flashTexture(), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
     this.flash.visible = false;
     this.flashLight = new THREE.PointLight(0xffa850, 0, 3, 2); // ilumina a arma
-    // e outra luz no mundo, logo à frente da câmera, ilumina o ambiente
-    this.worldFlash = new THREE.PointLight(0xffa850, 0, 7, 2);
-    this.worldFlash.position.set(0.25, -0.1, -0.9);
-    d.camera.add(this.worldFlash);
     this.attachFlash();
   }
 
@@ -192,6 +187,8 @@ export class Arsenal {
     const muzzle = this.toWorld(m.muzzle);
     const fwd = this.dir.set(0, 0, -1).applyQuaternion(this.quat).clone();
     this.d.effects.muzzle(muzzle, fwd, this.current !== 'pistol');
+    // o clarão ilumina o ambiente (luz de efeito do mundo, dividida com explosões)
+    this.d.effects.flash(muzzle, this.current === 'shotgun' ? 14 : 8, 0.06, 7, 0xffa850);
     const ej = this.toWorld(m.ejector);
     this.right.set(1, 0, 0).applyQuaternion(this.quat);
     const vel = this.right.clone().multiplyScalar(2.2 + Math.random()).add(this.v.set(0, 1.8 + Math.random(), 0)).addScaledVector(fwd, 0.4);
@@ -267,7 +264,6 @@ export class Arsenal {
     // pico no primeiro quadro, some nos seguintes
     if (fl) this.flash.scale.setScalar(this.flashBase * this.flashScale * (0.6 + 0.4 * Math.min(1, this.flashLife / 0.03)));
     this.flashLight.intensity = fl ? (this.current === 'shotgun' ? 6 : 3.5) : 0;
-    this.worldFlash.intensity = fl ? (this.current === 'shotgun' ? 14 : 8) : 0;
 
     const m = this.models[this.current];
     const t = performance.now() / 1000;

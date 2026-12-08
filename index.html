@@ -16,6 +16,11 @@
   <div id="blast" aria-hidden="true"></div>
   <div id="cine" aria-hidden="true"><div id="tint"></div><div id="vig"></div><div id="grain"></div></div>
   <div id="hurt" aria-hidden="true"></div>
+  <!-- casinha: sempre visível no topo, volta ao lobby (com o mouse preso, Esc solta e aí é só clicar) -->
+  <a id="home" class="home-btn" href="./lobby.html" title="Voltar ao lobby (Esc solta o mouse)" aria-label="Voltar ao lobby">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.2 12 3.5l9 7.7" /><path d="M5.5 9.5V20h4.6v-5.6h3.8V20h4.6V9.5" /></svg>
+    <span>Voltar ao lobby</span><kbd>Esc</kbd>
+  </a>
   <div id="hud" aria-hidden="true">
     <div id="crosshair"></div>
     <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
@@ -47,6 +52,7 @@
       <h1>Strike Force <span>BR</span></h1>
       <p class="map">Mapa: Porto (anoitecer)</p>
       <button id="play" disabled>Carregando…</button>
+      <a id="leave-menu" class="leave" href="./lobby.html"><span class="ico" aria-hidden="true">⟵</span> Sair para o lobby</a>
       <p id="hint" class="hint"></p>
       <ul class="keys">
         <li><kbd>W A S D</kbd> andar</li><li><kbd>Shift</kbd> correr</li>

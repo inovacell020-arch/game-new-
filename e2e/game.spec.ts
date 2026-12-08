@@ -18,6 +18,9 @@ async function start(page: Page, url = '/?bots=0') {
   await expect(page.locator('#play')).toBeEnabled({ timeout: 60_000 });
   await page.locator('#play').click();
   await expect(page.locator('body')).toHaveClass(/playing/);
+  // leva o mouse ao centro já aqui: com a trava do mouse, esse movimento vira giro
+  // da câmera e estragaria a mira que os testes ajustam depois
+  await page.mouse.move(640, 360);
   return errors;
 }
 
@@ -133,8 +136,11 @@ test('bots: acertar um bot de perto elimina e ele volta 30 s depois', async ({ p
     };
     aim();
   })()`);
-  await fire(page, 1500);
-  await expect.poll(() => page.evaluate('window.__sfbr.combat.kills'), { timeout: 20_000 }).toBeGreaterThanOrEqual(1);
+  // segura o gatilho até ele cair (com poucos FPS o coice tira vários tiros do peito)
+  await page.mouse.down(); await page.keyboard.down('KeyF');
+  await expect.poll(() => page.evaluate('window.__sfbr.combat.kills'), { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+  await page.mouse.up(); await page.keyboard.up('KeyF');
+  await expect.poll(() => page.evaluate('window.__sfbr.combat.kills'), { timeout: 1_000 }).toBeGreaterThanOrEqual(1);
   expect(await page.evaluate('window.__sfbr.combat.bots[0].respawnIn')).toBeGreaterThan(20);
   await expect(page.locator('#kills')).not.toHaveText('0');
   expect(errors).toEqual([]);
@@ -154,5 +160,19 @@ test('trocar qualidade não quebra nem vaza memória', async ({ page }) => {
   const first = await cycle();
   const second = await cycle();
   expect(second).toEqual(first);
+  expect(errors).toEqual([]);
+});
+
+test('casinha no topo: sempre visível e volta ao lobby dando o XP do treino', async ({ page }) => {
+  const errors = await start(page, '/');
+  await expect(page.locator('#home')).toBeVisible();
+  await page.evaluate(`(() => { const c = window.__sfbr.combat; c.kills = 2; })()`);
+  // Esc solta o mouse no navegador de verdade; no de teste é preciso pedir
+  await page.evaluate('document.exitPointerLock()');
+  await expect(page.locator('#home')).toBeVisible();
+  await page.locator('#home').click({ timeout: 10_000 });
+  await expect(page).toHaveURL(/lobby\.html/);
+  const xp = await page.evaluate(`JSON.parse(localStorage.getItem('sfbr-progresso-v1') || '{}').xp`);
+  expect(xp).toBeGreaterThan(0);
   expect(errors).toEqual([]);
 });
