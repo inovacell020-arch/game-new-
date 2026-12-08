@@ -4,7 +4,7 @@
 
 import { catalogEntry, type CatalogEntry, type WeaponClass } from '../core/catalog';
 import { loadLoadout, MAX_GRENADES, saveLoadout, type Loadout } from '../core/loadout';
-import { PROGRESS_KEY, loadProgress, rankBadge, rankInfo, showPendingRankUp } from '../progression';
+import { MAX_LEVEL, PROGRESS_KEY, RANKS, SQUADS, XP_RULES, loadProgress, rankBadge, rankInfo, showPendingRankUp, type Rank } from '../progression';
 import { applyPreset, loadSettings, matchPreset, PRESETS, RANGES, type PresetName, type Settings } from '../core/settings';
 import { CHARACTERS, MAPS, MODES, MY_ID, characterById, findPlayer, createMockRooms, isFull, mapById, mapsForMode, modeById, roomCount, type GameMap, type ModeId, type Player, type Room } from './data';
 import { h, toast, trustedSvg } from './dom';
@@ -19,7 +19,7 @@ import { mapThumbSvg } from './thumbs';
 /** Mesma chave que o jogo usa (src/main.ts). Se o jogo mudar a versão, mude aqui também. */
 export const GAME_SETTINGS_KEY = 'sfbr-graficos-v3';
 
-type Panel = 'none' | 'maps' | 'rooms' | 'create' | 'settings' | 'characters' | 'armory';
+type Panel = 'none' | 'maps' | 'rooms' | 'create' | 'settings' | 'characters' | 'armory' | 'ranks';
 /** painéis que deixam o personagem à vista (o 3D continua desenhando) */
 const SIDE_PANELS: readonly Panel[] = ['characters', 'armory'];
 
@@ -89,7 +89,11 @@ export class Lobby {
   }
 
   /** XP mudou em outra aba (ex.: partida aberta ao lado): atualiza o nível na barra de cima. */
-  private onStorage = (e: StorageEvent): void => { if (e.key === PROGRESS_KEY) this.renderTop(); };
+  private onStorage = (e: StorageEvent): void => {
+    if (e.key !== PROGRESS_KEY) return;
+    this.renderTop();
+    if (this.panel === 'ranks') this.renderLayer();
+  };
 
   private onKey = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape') return;
@@ -113,7 +117,7 @@ export class Lobby {
     const tip = rank.next ? `${rank.name} · faltam ${rank.xpToNext.toLocaleString('pt-BR')} XP para ${rank.next.name}` : `${rank.name} · patente máxima`;
     this.el.top.replaceChildren(
       h('div', { class: 'brand' }, h('b', {}, 'STRIKE FORCE'), h('span', {}, 'BR')),
-      h('button', { class: 'profile', title: tip, 'aria-label': `Perfil de ${p.name}: ${tip}`, onclick: () => this.open('settings') },
+      h('button', { class: 'profile', title: tip, 'aria-label': `Perfil de ${p.name}: ${tip}. Abrir patentes`, onclick: () => this.open('ranks') },
         trustedSvg(rankBadge(rank.level, 38), 'avatar badge'),
         h('span', { class: 'who' },
           h('b', {}, p.name),
@@ -131,7 +135,8 @@ export class Lobby {
     this.el.left.replaceChildren(
       h('button', { class: 'side-btn', onclick: () => this.open('characters') }, h('span', {}, 'Personagem')),
       h('button', { class: 'side-btn', onclick: () => this.openArmory() }, h('span', {}, 'Armazém')),
-      soon('Missões'), soon('Ranking'), soon('Amigos'),
+      h('button', { class: 'side-btn', onclick: () => this.open('ranks') }, h('span', {}, 'Ranking')),
+      soon('Missões'), soon('Amigos'),
     );
   }
 
@@ -192,6 +197,7 @@ export class Lobby {
     else if (this.panel === 'settings') content = this.settingsPanel();
     else if (this.panel === 'characters') content = this.charactersPanel();
     else if (this.panel === 'armory') content = this.armoryPanel();
+    else if (this.panel === 'ranks') content = this.ranksPanel();
     const prev = document.activeElement;
     const keepFocus = prev instanceof HTMLElement && this.el.layer.contains(prev);
     const focusKey = keepFocus ? prev.dataset.focus : undefined;
@@ -585,6 +591,50 @@ export class Lobby {
     toast(`${e.name} equipada.`);
   }
 
+  // ----- patentes (nível, XP e como subir)
+
+  private ranksPanel(): HTMLElement {
+    const xp = loadProgress().xp, info = rankInfo(xp);
+    const n = (v: number) => Math.round(v).toLocaleString('pt-BR');
+    const tierName = (r: Rank) => SQUADS.find((s) => s.tier === r.tier)?.name ?? TIER_NAMES[r.tier] ?? '';
+    const hero = h('div', { class: 'rank-hero' },
+      trustedSvg(rankBadge(info.level, 112), 'badge big'),
+      h('div', { class: 'rank-now' },
+        h('small', {}, `NÍVEL ${info.level} DE ${MAX_LEVEL} · ${tierName(info.rank).toUpperCase()}`),
+        h('b', {}, info.name),
+        h('div', { class: 'xpbar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(info.progress * 100), 'aria-label': 'Progresso até a próxima patente' },
+          h('i', { style: `--x:${(info.progress * 100).toFixed(1)}%` })),
+        h('p', { class: 'muted' }, info.next
+          ? `${n(xp)} XP · faltam ${n(info.xpToNext)} XP para ${info.next.name}`
+          : `${n(xp)} XP · você chegou na patente máxima`)),
+      info.next ? h('div', { class: 'rank-next' }, h('small', {}, 'PRÓXIMA'), trustedSvg(rankBadge(info.next.level, 56), 'badge'), h('span', {}, info.next.name)) : null);
+    const R = XP_RULES;
+    const rules = h('div', { class: 'rank-rules' },
+      h('h3', {}, 'Como ganhar XP'),
+      h('ul', {},
+        h('li', {}, h('b', {}, `${R.perMinute} XP`), ` por minuto jogado (conta até ${R.maxMinutes} min)`),
+        h('li', {}, 'Vitória vale o tempo inteiro, empate ', h('b', {}, `${Math.round(R.factor.draw * 100)}%`), ', derrota ', h('b', {}, `${Math.round(R.factor.loss * 100)}%`)),
+        h('li', {}, h('b', {}, `+${R.perKill}`), ' por abate e ', h('b', {}, `+${R.perObjective}`), ` por objetivo (bomba, etc.), até +${R.maxBonus} por partida`),
+        h('li', {}, 'Primeira vitória do dia: tempo vale ', h('b', {}, `${R.firstWinMultiplier}x`)),
+        h('li', { class: 'bad' }, 'Abandonar partida: ', h('b', {}, `−${R.leavePenalty} XP`), ' (nunca desce de patente)')),
+      h('p', { class: 'muted' }, 'O XP chega quando a partida termina. Por enquanto o jogo ainda não conta as partidas (vem na próxima atualização).'));
+    // lista de todas as patentes, agrupadas
+    const list = h('div', { class: 'rank-list', 'aria-label': 'Todas as patentes' });
+    // um bloco por grupo: o título fixo (sticky) fica só dentro do próprio grupo
+    let group: HTMLElement | null = null, lastTier = '';
+    for (const r of RANKS) {
+      if (r.tier !== lastTier) { lastTier = r.tier; group = h('div', { class: 'rank-group' }, h('h4', {}, tierName(r))); list.append(group); }
+      const state = r.level < info.level ? 'done' : r.level === info.level ? 'now' : 'locked';
+      group!.append(h('div', { class: `rank-row ${state}`, 'data-level': r.level },
+        trustedSvg(rankBadge(r.level, 30), 'badge'),
+        h('span', { class: 'rn' }, h('small', {}, String(r.level)), r.name),
+        h('span', { class: 'rx' }, r.level === 1 ? 'início' : `${n(r.xp)} XP`)));
+    }
+    // abre a lista já mostrando a patente atual
+    requestAnimationFrame(() => list.querySelector<HTMLElement>('.rank-row.now')?.scrollIntoView({ block: 'center' }));
+    return this.panelShell('Patentes', [hero, h('div', { class: 'rank-body' }, rules, list)], { wide: true });
+  }
+
   // ----- personagens
 
   private charactersPanel(): HTMLElement {
@@ -636,6 +686,11 @@ export class Lobby {
     this.preview?.dispose();
   }
 }
+
+const TIER_NAMES: Record<string, string> = {
+  recruta: 'Recrutas', soldado: 'Soldados', cabo: 'Cabos e especialistas', sargento: 'Sargentos',
+  subtenente: 'Subtenentes', oficial: 'Oficiais', general: 'Generais',
+};
 
 /** Todos prontos (o dono não precisa marcar). */
 function everyoneReady(r: Room): boolean {

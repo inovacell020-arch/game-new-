@@ -66,3 +66,15 @@ test('lobby: armazém equipa arma e granada e salva na chave que o jogo vai ler'
   await expect(page.locator('.loadout-mini b')).toHaveText('Sub K-5');
   expect(errors).toEqual([]);
 });
+
+test('lobby: clicar no nível abre as patentes com a patente atual em destaque', async ({ page }) => {
+  await page.goto('/lobby.html');
+  await page.evaluate(() => localStorage.setItem('sfbr-progresso-v1', JSON.stringify({ xp: 160000, firstWinDay: '', pending: null })));
+  await page.reload();
+  await page.locator('.profile').click();
+  const panel = page.getByRole('dialog', { name: 'Patentes' });
+  await expect(panel).toBeVisible();
+  await expect(panel.locator('.rank-row.now')).toHaveAttribute('data-level', '22');
+  await expect(panel.locator('.rank-row')).toHaveCount(90);
+  await expect(panel.getByText('Como ganhar XP')).toBeVisible();
+});
