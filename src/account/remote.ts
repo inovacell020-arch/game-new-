@@ -50,12 +50,13 @@ export class RemoteAccounts implements AccountsApi {
       throw new Error('Sem conexão com o servidor do jogo.');
     }
     const data = await r.json().catch(() => ({})) as Record<string, unknown>;
-    if (!r.ok) throw new Error(typeof data.erro === 'string' ? data.erro : `Erro do servidor (${r.status}).`);
+    if (!r.ok) throw Object.assign(new Error(typeof data.erro === 'string' ? data.erro : `Erro do servidor (${r.status}).`), { status: r.status });
     return data as T;
   }
 
   async count(): Promise<number> {
-    try { return (await this.call<{ contas: number }>('GET', '/api/auth/info')).contas; } catch { return 0; }
+    // sem resposta: abre em "Entrar" (quem volta não deve cair no cadastro)
+    try { return (await this.call<{ contas: number }>('GET', '/api/auth/info')).contas; } catch { return 1; }
   }
 
   private async enter(path: string, body: unknown, remember: boolean): Promise<Result> {
@@ -81,8 +82,8 @@ export class RemoteAccounts implements AccountsApi {
     try {
       this.me = (await this.call<{ account: Account }>('GET', '/api/auth/me')).account;
     } catch (e) {
-      // sessão vencida ou recusada: esquece o token. Sem conexão: tenta de novo depois.
-      if ((e as Error).message !== 'Sem conexão com o servidor do jogo.') { this.session.removeItem(SERVER_SESSION_KEY); this.local.removeItem(SERVER_SESSION_KEY); this.checked = true; }
+      // só "sessão vencida" (401) esquece o token; servidor reiniciando ou sem rede: tenta de novo depois
+      if ((e as { status?: number }).status === 401) { this.session.removeItem(SERVER_SESSION_KEY); this.local.removeItem(SERVER_SESSION_KEY); this.checked = true; }
       this.me = null;
       return null;
     }

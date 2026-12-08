@@ -43,7 +43,14 @@ export class AccountsDb {
     if (file && existsSync(file)) {
       try {
         const d = JSON.parse(readFileSync(file, 'utf8')) as Partial<Db>;
-        if (Array.isArray(d.accounts)) this.db.accounts = d.accounts.filter((r) => r && typeof r.id === 'string' && TAG_RE.test(r.tag));
+        if (Array.isArray(d.accounts)) {
+          this.db.accounts = d.accounts.filter((r) => r && typeof r.id === 'string' && TAG_RE.test(r.tag) && typeof r.email === 'string'
+            && typeof r.nick === 'string' && typeof r.salt === 'string' && typeof r.hash === 'string' && typeof r.iter === 'number');
+          for (const r of this.db.accounts) {
+            if (!Array.isArray(r.sessions)) r.sessions = [];
+            if (typeof r.level !== 'number') r.level = 1;
+          }
+        }
         if (typeof d.friends === 'string') this.db.friends = d.friends;
       } catch (e) {
         // arquivo estragado: guarda uma cópia e começa vazio (não apaga as contas de ninguém)
@@ -91,6 +98,7 @@ export class AccountsDb {
     const hash = await hashPassword(pw, salt, this.iterations);
     const again = taken(); // outro cadastro igual terminou enquanto o hash era calculado
     if (again) return again;
+    if (this.count >= MAX_ACCOUNTS) return fail('email', 'O servidor chegou ao limite de contas.');
     const r: Row = {
       id: randomBytes(16).toString('hex'), tag: newTag(new Set(this.db.accounts.map((a) => a.tag))), email, nick,
       salt, hash, iter: this.iterations, created: this.now(), level: 1, sessions: [],
@@ -149,8 +157,15 @@ export class AccountsDb {
       removeItem: () => {},
     };
     const byId = new Map(this.db.accounts.map((a) => [a.id, a]));
+    // só amigos veem se a pessoa está online e onde (estranhos na busca veem "offline")
+    const friendIds = new Set<string>();
+    try {
+      for (const l of (JSON.parse(this.db.friends ?? '{}') as { links?: { a: string; b: string; s: string }[] }).links ?? []) {
+        if (l.s === 'friends' && (l.a === r.id || l.b === r.id)) friendIds.add(l.a === r.id ? l.b : l.a);
+      }
+    } catch { /* sem amigos */ }
     return new LocalFriends({ directory: () => this.db.accounts.map(pub) }, kv, async () => pub(r), (acc) => {
-      const where = presence(acc.id);
+      const where = friendIds.has(acc.id) ? presence(acc.id) : 'offline';
       return { level: byId.get(acc.id)?.level ?? 1, online: where !== 'offline', ...(where !== 'offline' ? { where } : {}) };
     });
   }
@@ -195,7 +210,8 @@ class RateLimit {
     if (list.length >= this.max) { this.hits.set(key, list); return false; }
     list.push(t);
     this.hits.set(key, list);
-    if (this.hits.size > 10_000) this.hits.clear();
+    // muitos IPs: tira só os que já passaram da janela (nunca zera um IP bloqueado)
+    if (this.hits.size > 10_000) for (const [k, v] of this.hits) if (!v.some((x) => t - x < this.windowMs)) this.hits.delete(k);
     return true;
   }
 }

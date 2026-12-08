@@ -138,7 +138,7 @@ let onlineDone = false, onlineSeconds = 0;
 function leaveOnline() {
   if (!online || onlineDone) return;
   onlineDone = true;
-  if (online.started && !online.over) { try { reportLeave(); } catch { /* sem armazenamento */ } }
+  if (online.started && !online.over && ownsData()) { try { reportLeave(); } catch { /* sem armazenamento */ } }
   online.quit();
 }
 addEventListener('pagehide', () => leaveOnline());
@@ -146,7 +146,8 @@ function finishOnline(players: number, me: { kills: number; assists: number; hea
   if (onlineDone) return;
   onlineDone = true;
   const place = me ? online!.board.findIndex((b) => b === me) + 1 : players;
-  try {
+  // outra aba trocou de conta: o progresso guardado agora é de outra pessoa
+  if (ownsData()) try {
     reportMatchEnd({ result, secondsPlayed: Math.round(onlineSeconds), kills: me?.kills ?? combat.kills, assists: me?.assists ?? 0, headshots: me?.headshots ?? headshots,
       shotsFired: weapon.shotsFired, shotsHit, place: place || players, players });
   } catch { /* sem armazenamento: só volta */ }

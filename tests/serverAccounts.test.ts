@@ -61,11 +61,12 @@ describe('contas no servidor', () => {
     const ana = anaR.token as string;
     await s.call('POST', '/api/auth/level', { level: 12 }, ana);
     const found = await s.call('GET', '/api/friends/search?q=an', undefined, biel.token);
-    expect(found.data.results).toEqual([{ id: anaR.account.tag, nick: 'Ana', level: 12, online: true, where: 'match' }]);
+    // ainda não é amiga: não mostra se está online
+    expect(found.data.results).toEqual([{ id: anaR.account.tag, nick: 'Ana', level: 12, online: false }]);
     expect((await s.call('POST', '/api/friends/request', { id: `#${anaR.account.tag}` }, biel.token)).data).toEqual({ ok: true });
     expect((await s.call('GET', '/api/friends/pending', undefined, ana)).data.incoming[0].nick).toBe('Biel');
     await s.call('POST', '/api/friends/accept', { id: biel.account.tag }, ana);
-    expect((await s.call('GET', '/api/friends', undefined, biel.token)).data.friends.map((f: any) => f.nick)).toEqual(['Ana']);
+    expect((await s.call('GET', '/api/friends', undefined, biel.token)).data.friends).toEqual([{ id: anaR.account.tag, nick: 'Ana', level: 12, online: true, where: 'match' }]);
     expect((await s.call('GET', '/api/friends', undefined)).status).toBe(401);
     await s.close();
   });
