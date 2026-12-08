@@ -172,10 +172,11 @@ export function buildTelhado(): Level {
     b.box((dx0 + dx1) / 2 + 0.7, dy, dz1, dx1 - dx0 - 1.4, PH, 0.08, metal, 1); // frente, com vão para a escada
     b.box(dx1, dy, (dz0 + dz1) / 2, 0.08, PH, dz1 - dz0, metal, 1);
     b.box(dx0, dy, (dz0 + dz1) / 2, 0.08, PH, dz1 - dz0, metal, 1);
+    b.box((dx0 + dx1) / 2, dy, dz0, dx1 - dx0, PH, 0.08, metal, 1); // fundos (colado na borda do prédio)
     b.stairs(dx0 + 0.7, dz1 + 10 * 0.35, 0, -1, 1.2, 10, m.plate, 0, dy / 10, 0.35);
     ac(22, -8, false); ac(23.7, -8, false); ac(5, -8, true);
-    for (const [x, z, s] of [[11, -5.5, 1.1], [12.2, -5.6, 1.1], [11.6, -5.4, 0.9]] as const) b.crate(x, 0, z, s);
-    b.crate(11.6, 1.1, -5.5, 0.9);
+    // caixas longe do parapeito do vão (de cima delas daria para pular para o vão)
+    for (const [x, z, s] of [[11, -7.5, 1.1], [12.2, -7.6, 1.1], [11.6, -8.8, 0.9]] as const) b.crate(x, 0, z, s);
   }
   // Sudoeste: casa de máquinas (B), outdoor, caixa d'água
   {
@@ -219,7 +220,7 @@ export function buildTelhado(): Level {
 
   b.sign({ kind: 'wall', lines: [{ text: 'TELHADO NORTE', size: 100, color: '#f4efe6' }, { text: 'EDIFÍCIO AURORA · 32º ANDAR', size: 40, color: '#e8c23a' }], bg: '#22324a', w: 4.4, h: 1.3, pos: [-24, 2.2, -16.98], rotY: 0, px: [1024, 300] });
 
-  const sites = [b.site('A', 15, -14, 6, 6), b.site('B', -17.5, 16, 4, 4)];
+  const sites = [b.site('A', 15, -14, 6, 6, 0.12), b.site('B', -17.5, 16, 4, 4)];
   const V = (x: number, z: number) => new THREE.Vector3(x, 0, z);
   return assemble(b, {
     id: 'telhado', name: 'Telhado Norte', mood: 'Telhado Norte à noite',

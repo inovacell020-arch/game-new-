@@ -153,8 +153,7 @@ export function buildUsina(): Level {
     const uv = g.attributes.uv as THREE.BufferAttribute;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 30, uv.getY(i) * 12);
     b.push(m.far, g);
-    b.cylinder(36, -46, 2.2, 42, m.far, 0, 16);
-    b.colliders.pop(); // a chaminé fica fora do mapa: sem colisor
+    b.cylinder(36, -46, 2.2, 42, m.far, 0, 16, false); // fora do mapa: sem colisor
     for (let i = 0; i < 3; i++) b.box(36, 30 + i * 5, -46, 4.8, 0.4, 4.8, m.far, 1, false);
   }
 

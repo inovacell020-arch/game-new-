@@ -232,13 +232,14 @@ export class MapBuilder {
   }
 
   /** cilindro em pé (tanque, coluna): visual redondo, colisor quadrado inscrito (aproximado) */
-  cylinder(x: number, z: number, r: number, h: number, m: THREE.Material, y = 0, seg = 20) {
+  cylinder(x: number, z: number, r: number, h: number, m: THREE.Material, y = 0, seg = 20, collide = true) {
     const g = new THREE.CylinderGeometry(r, r, h, seg, 1);
     // UV em metros
     const uv = g.attributes.uv as THREE.BufferAttribute;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (2 * Math.PI * r) / 2, uv.getY(i) * h / 2);
     g.translate(x, y + h / 2, z);
     this.push(m, g);
+    if (!collide) return;
     const k = r * 0.85;
     this.addCollider(new THREE.Box3(new THREE.Vector3(x - k, y, z - k), new THREE.Vector3(x + k, y + h, z + k)), this.surf.get(m) ?? 'metal', true);
   }
@@ -254,10 +255,10 @@ export class MapBuilder {
   /** placa ou pintura (desenhada no navegador depois; aqui só o lugar) */
   sign(s: SignSpec) { this.signs.push(s); }
 
-  /** marca de ponto de bomba: letra grande pintada no chão + placa na parede mais próxima */
-  site(id: 'A' | 'B', x: number, z: number, w: number, d: number): BombSite {
-    const box = new THREE.Box3(new THREE.Vector3(x - w / 2, 0, z - d / 2), new THREE.Vector3(x + w / 2, 3, z + d / 2));
-    this.signs.push({ kind: 'floor', lines: [{ text: id, size: 300, color: '#e8c23a' }], bg: 'transparent', w: 3.2, h: 3.2, pos: [x, 0.015, z], rotY: 0, px: [512, 512] });
+  /** marca de ponto de bomba: letra grande pintada no chão (floorY = altura do piso, se for um palco/laje) */
+  site(id: 'A' | 'B', x: number, z: number, w: number, d: number, floorY = 0): BombSite {
+    const box = new THREE.Box3(new THREE.Vector3(x - w / 2, floorY, z - d / 2), new THREE.Vector3(x + w / 2, floorY + 3, z + d / 2));
+    this.signs.push({ kind: 'floor', lines: [{ text: id, size: 300, color: '#e8c23a' }], bg: 'transparent', w: 3.2, h: 3.2, pos: [x, floorY + 0.015, z], rotY: 0, px: [512, 512] });
     return { id, box };
   }
 

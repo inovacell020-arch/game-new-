@@ -40,7 +40,7 @@ export function buildVila(): Level {
   b.ground(2 * S + 8, 2 * S + 8, T.cobbles(), 3);
 
   // --- Muro de fora (fundo das casas da borda)
-  const WH = 4.5;
+  const WH = 7; // alto: das lajes (4,3 m com a caixa d'água) não dá para pular para fora
   b.box(0, 0, -S, 2 * S + 0.5, WH, 0.5, m.brick, 2.5); b.box(0, 0, S, 2 * S + 0.5, WH, 0.5, m.brick, 2.5);
   b.box(-S, 0, 0, 0.5, WH, 2 * S, m.brick, 2.5); b.box(S, 0, 0, 0.5, WH, 2 * S, m.brick, 2.5);
 
@@ -94,29 +94,38 @@ export function buildVila(): Level {
       }
     };
     (['n', 's', 'e', 'w'] as const).forEach(side);
-    // laje + parapeito (1 m)
+    // laje + parapeito (1 m), com uma abertura onde a escada chega
     b.box(x, H, z, w + 0.2, 0.25, d + 0.2, m.concrete, 2);
-    const P = H + 0.25;
-    b.box(x, P, z - d / 2, w + 0.2, 1, 0.2, wall, 2.5); b.box(x, P, z + d / 2, w + 0.2, 1, 0.2, wall, 2.5);
-    b.box(x - w / 2, P, z, 0.2, 1, d + 0.2, wall, 2.5); b.box(x + w / 2, P, z, 0.2, 1, d + 0.2, wall, 2.5);
+    const P = H + 0.25, n = 11, rise = P / n, run = 0.36, off = 0.3 + 0.55; // escada afastada da parede
+    const along = stair ? stair.side === 'n' || stair.side === 's' : false;
+    // centro da abertura (ao longo da parede da escada) e o patamar que liga a escada à laje
+    const open = stair ? (along ? x : z) + stair.dir * (n * run / 2 - 0.2 + 0.6) : 0;
+    const rail = (s: 'n' | 's' | 'e' | 'w') => {
+      const ax = s === 'n' || s === 's', len = (ax ? w : d) + 0.2;
+      const fx = s === 'e' ? x + w / 2 : s === 'w' ? x - w / 2 : x, fz = s === 's' ? z + d / 2 : s === 'n' ? z - d / 2 : z;
+      const c = ax ? fx : fz;
+      const segs: [number, number][] = stair && stair.side === s ? [[c - len / 2, open - 0.65], [open + 0.65, c + len / 2]] : [[c - len / 2, c + len / 2]];
+      for (const [a, bb] of segs) {
+        const mid = (a + bb) / 2, l = bb - a;
+        b.box(ax ? mid : fx, P, ax ? fz : mid, ax ? l : 0.2, 1, ax ? 0.2 : l, wall, 2.5);
+      }
+    };
+    (['n', 's', 'e', 'w'] as const).forEach(rail);
     // caixa d'água azul (marco de referência e cobertura na laje)
-    b.box(x + w / 2 - 1.2, P, z - d / 2 + 1.2, 1.4, 1.1, 1.4, m.tank, 1);
+    b.box(x - (stair?.dir ?? 1) * (w / 2 - 1.2), P, z + (stair?.side === 'n' ? d / 2 - 1.2 : -d / 2 + 1.2), 1.4, 1.1, 1.4, m.tank, 1);
     if (stair) {
-      // escada encostada na parede do lado indicado; chega no topo da laje por um vão no parapeito
-      const n = 11, rise = P / n, run = 0.36;
-      const s = stair.side, alongX = s === 'n' || s === 's';
-      const off = 0.3 + 0.55; // afastada da parede
-      if (alongX) {
-        const sz = s === 's' ? z + d / 2 + off : z - d / 2 - off;
+      const s = stair.side;
+      if (along) {
+        const wz = s === 's' ? z + d / 2 : z - d / 2, nz = s === 's' ? 1 : -1, sz = wz + nz * off;
         const x0 = x - stair.dir * (n * run) / 2 - stair.dir * 0.2;
         b.stairs(x0, sz, stair.dir, 0, 1.1, n, m.concrete, 0, rise, run);
-        // vão no parapeito em cima da escada
-        b.box(x0 + stair.dir * n * run, P, sz, 1.1, 0.06, 1.1, m.concrete, 1);
+        // patamar: do fim da escada até a laje, pela abertura do parapeito
+        b.box(open, P - 0.25, (sz + wz) / 2 + nz * 0.15, 1.2, 0.25, off + 0.85, m.concrete, 1);
       } else {
-        const sx = s === 'e' ? x + w / 2 + off : x - w / 2 - off;
+        const wx = s === 'e' ? x + w / 2 : x - w / 2, nx = s === 'e' ? 1 : -1, sx = wx + nx * off;
         const z0 = z - stair.dir * (n * run) / 2 - stair.dir * 0.2;
         b.stairs(sx, z0, 0, stair.dir, 1.1, n, m.concrete, 0, rise, run);
-        b.box(sx, P, z0 + stair.dir * n * run, 1.1, 0.06, 1.1, m.concrete, 1);
+        b.box((sx + wx) / 2 + nx * 0.15, P - 0.25, open, off + 0.85, 0.25, 1.2, m.concrete, 1);
       }
     }
     // luz de dentro: mancha no chão
@@ -251,7 +260,7 @@ export function buildVila(): Level {
   b.sign({ kind: 'wall', lines: [{ text: 'OFICINA DO ZÉ', size: 100, color: '#f4efe6' }], bg: '#2f4a6a', w: 4, h: 0.9, pos: [2, 2.7, 27.1], rotY: Math.PI, px: [1024, 240] });
   b.sign({ kind: 'wall', lines: [{ text: 'VILA AURORA', size: 110, color: '#f4efe6' }, { text: 'FUNDADA EM 1931', size: 46, color: '#f2b233' }], bg: '#5a2e22', w: 4.4, h: 1.4, pos: [0, 2.2, -S + 0.27], rotY: 0, px: [1024, 320] });
 
-  const sites = [b.site('A', 0, 4, 6, 6), b.site('B', 0, -24, 8, 6)];
+  const sites = [b.site('A', 0, 4, 6, 6, 0.4), b.site('B', 0, -24, 8, 6)];
   const V = (x: number, z: number) => new THREE.Vector3(x, 0, z);
   return assemble(b, {
     id: 'vila-aurora', name: 'Vila Aurora', mood: 'Vila Aurora ao amanhecer',

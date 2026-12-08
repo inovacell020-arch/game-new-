@@ -39,6 +39,34 @@ describe.each(MAP_IDS)('Mapa %s', (id) => {
     }
   });
 
+  it('de cima de nada alto (laje, palco, caixa) dá para pular para fora ou para um vão', () => {
+    const level = get(id);
+    const gaps = level.colliders.filter((c) => c.max.y <= 0.1); // vãos entre prédios (Telhado)
+    const overGap = (p: THREE.Vector3) => gaps.some((g) => p.x > g.min.x && p.x < g.max.x && p.z > g.min.z && p.z < g.max.z);
+    const sz = new THREE.Vector3();
+    const cand = level.colliders.filter((c) => c.max.y >= 0.4 && c.max.y < 8 && c.getSize(sz).x >= 0.3 && sz.z >= 0.3);
+    // só lugares onde o jogador consegue subir: degrau a degrau (pulo de 1,05 m) a partir do chão
+    const gapXZ = (a: THREE.Box3, b2: THREE.Box3) => Math.max(0, a.min.x - b2.max.x, b2.min.x - a.max.x, a.min.z - b2.max.z, b2.min.z - a.max.z);
+    const reach = new Set(cand.filter((c) => c.max.y <= 1.05));
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const c of cand) if (!reach.has(c) && [...reach].some((r) => c.max.y - r.max.y <= 1.05 && gapXZ(c, r) <= 0.6)) { reach.add(c); grew = true; }
+    }
+    const tops = [...reach].filter((c) => c.max.y >= 0.9 && c.getSize(sz).x >= 0.7 && sz.z >= 0.7);
+    for (const c of tops) {
+      const start = new THREE.Vector3((c.min.x + c.max.x) / 2, c.max.y + 0.01, (c.min.z + c.max.z) / 2);
+      if (level.colliders.some((k) => k !== c && k.intersectsBox(bodyAt(start)))) continue; // em cima tem outra coisa
+      for (let a = 0; a < 8; a++) {
+        const w = new PhysicsWorld(level.colliders, start.clone());
+        w.player.setInput({ forward: 1, right: 0, jump: true, crouch: false, sprint: true, yaw: (a / 8) * Math.PI * 2 });
+        for (let i = 0; i < 60 * 2; i++) w.update(1 / 60);
+        const f = w.player.feet;
+        expect(level.bounds.containsPoint(f), `de ${start.toArray()} dir ${a} parou em ${f.toArray()}`).toBe(true);
+        expect(overGap(f) && f.y < 0.2, `caiu no vão: de ${start.toArray()} dir ${a}`).toBe(false);
+      }
+    }
+  });
+
   it('tem pontos A e B livres para plantar e pontos de caminho para os bots', () => {
     const level = get(id);
     expect(level.sites.map((s) => s.id)).toEqual(['A', 'B']);
@@ -93,5 +121,19 @@ describe('Lobby x jogo', () => {
   it('todo mapa jogável do lobby existe no jogo (e vice-versa)', async () => {
     const { MAPS } = await import('../src/lobby/data');
     expect(MAPS.filter((m) => m.playable).map((m) => m.id).sort()).toEqual([...MAP_IDS].sort());
+  });
+});
+
+describe('Mapa Vila Aurora', () => {
+  it('a escada de fora leva até a laje (passa pela abertura do parapeito)', () => {
+    const level = get('vila-aurora');
+    // casa (-22,-9): escada no lado norte subindo para oeste; depois vira para o sul e entra na laje
+    const w = new PhysicsWorld(level.colliders, new THREE.Vector3(-19.3, 0, -13.85));
+    w.player.setInput({ forward: 1, right: 0, jump: false, crouch: false, sprint: false, yaw: Math.PI / 2 });
+    for (let i = 0; i < 60 * 1.1; i++) w.update(1 / 60);
+    w.player.setInput({ forward: 1, right: 0, jump: false, crouch: false, sprint: false, yaw: Math.PI });
+    for (let i = 0; i < 60 * 1.5; i++) w.update(1 / 60);
+    expect(w.player.feet.y).toBeGreaterThan(3.2);
+    expect(w.player.feet.z).toBeGreaterThan(-12.6); // já em cima da laje (parede norte em z -13)
   });
 });
