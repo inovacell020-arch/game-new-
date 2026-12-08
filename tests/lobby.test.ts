@@ -142,3 +142,52 @@ describe('abrir o jogo', () => {
     expect(readLaunch('mapa=porto&modo=tdm&sala=-3')).toBeNull();
   });
 });
+
+import { CATALOG, catalogEntry } from '../src/core/catalog';
+import { DEFAULT_LOADOUT } from '../src/core/loadout';
+import { CATEGORIES, equip, isEquipped, statBars, unequipGrenade, weaponsOf } from '../src/lobby/armory';
+import { gunShape, gunSvg } from '../src/lobby/gunArt';
+
+describe('armazém', () => {
+  const base = () => ({ ...DEFAULT_LOADOUT, grenades: [...DEFAULT_LOADOUT.grenades] });
+  it('toda arma do catálogo aparece em alguma categoria', () => {
+    const shown = CATEGORIES.flatMap((c) => weaponsOf(c.cls).map((e) => e.id));
+    expect(shown.sort()).toEqual(CATALOG.map((e) => e.id).sort());
+  });
+  it('equipa no espaço certo e ignora id desconhecido', () => {
+    let l = equip(base(), 'smg-k5');
+    expect(l.primary).toBe('smg-k5');
+    l = equip(l, 'pistol-d50');
+    expect(l.secondary).toBe('pistol-d50');
+    expect(equip(l, 'nao-existe')).toBe(l);
+    expect(isEquipped(l, 'smg-k5')).toBe(true);
+    expect(isEquipped(l, 'rifle')).toBe(false);
+  });
+  it('granadas: no máximo 2, troca no espaço pedido, pode repetir', () => {
+    let l = equip(base(), 'gren-smoke', 1);
+    expect(l.grenades).toEqual(['gren-frag', 'gren-smoke']);
+    l = equip(l, 'gren-smoke', 0);
+    expect(l.grenades).toEqual(['gren-smoke', 'gren-smoke']);
+    l = equip(l, 'gren-frag'); // sem espaço livre: troca a última
+    expect(l.grenades).toHaveLength(2);
+    expect(equip(l, 'gren-frag', 5)).toBe(l);
+    l = unequipGrenade(unequipGrenade(l, 0), 0);
+    expect(l.grenades).toEqual([]);
+    expect(equip(l, 'gren-flash').grenades).toEqual(['gren-flash']);
+  });
+  it('barras de atributos ficam entre 0 e 1 e números são válidos', () => {
+    for (const e of CATALOG) for (const b of statBars(e)) {
+      expect(b.value).toBeGreaterThanOrEqual(0);
+      expect(b.value).toBeLessThanOrEqual(1);
+      expect(b.text).not.toMatch(/NaN|undefined/);
+    }
+  });
+  it('toda arma tem desenho, e o desenho não tem NaN', () => {
+    for (const e of CATALOG) {
+      const svg = gunSvg(e);
+      expect(svg.startsWith('<svg')).toBe(true);
+      expect(svg).not.toMatch(/NaN|undefined|Infinity/);
+    }
+    expect(gunShape(catalogEntry('sniper-p338')!).scope).toBe(true);
+  });
+});

@@ -2,9 +2,13 @@
 // lista de salas, escolha de mapa/modo e configurações.
 // Sem servidor ainda: salas e outros jogadores são simulados (marcados no código).
 
+import { catalogEntry, type CatalogEntry, type WeaponClass } from '../core/catalog';
+import { loadLoadout, MAX_GRENADES, saveLoadout, type Loadout } from '../core/loadout';
 import { applyPreset, loadSettings, matchPreset, PRESETS, RANGES, type PresetName, type Settings } from '../core/settings';
 import { CHARACTERS, MAPS, MODES, MY_ID, characterById, findPlayer, createMockRooms, isFull, mapById, mapsForMode, modeById, roomCount, type GameMap, type ModeId, type Player, type Room } from './data';
 import { h, toast, trustedSvg } from './dom';
+import { CATEGORIES, SLOT_NAMES, equip, isEquipped, statBars, unequipGrenade, weaponsOf } from './armory';
+import { gunSvg } from './gunArt';
 import { gameUrl } from './launch';
 import { CharacterPreview } from './preview';
 import { cleanName, loadProfile, NAME_MAX, PROFILE_KEY, saveProfile, type Profile } from './profile';
@@ -14,7 +18,9 @@ import { mapThumbSvg } from './thumbs';
 /** Mesma chave que o jogo usa (src/main.ts). Se o jogo mudar a versão, mude aqui também. */
 export const GAME_SETTINGS_KEY = 'sfbr-graficos-v3';
 
-type Panel = 'none' | 'maps' | 'rooms' | 'create' | 'settings' | 'characters';
+type Panel = 'none' | 'maps' | 'rooms' | 'create' | 'settings' | 'characters' | 'armory';
+/** painéis que deixam o personagem à vista (o 3D continua desenhando) */
+const SIDE_PANELS: readonly Panel[] = ['characters', 'armory'];
 
 function read(key: string): string | null { try { return localStorage.getItem(key); } catch { return null; } }
 function write(key: string, v: string): void { try { localStorage.setItem(key, v); } catch { /* modo privado: segue sem salvar */ } }
@@ -30,6 +36,8 @@ export class Lobby {
   private timers: number[] = []; // jogadores simulados ficando prontos
   private startTimer = 0; // dono simulado iniciando a partida
   private preview: CharacterPreview | null = null;
+  private loadout: Loadout = loadLoadout();
+  private armory: { cls: WeaponClass; selected: string; grenadeSlot: number } = { cls: 'rifle', selected: '', grenadeSlot: 0 };
 
   private readonly el = {
     top: h('header', { class: 'topbar' }),
@@ -51,6 +59,7 @@ export class Lobby {
     try {
       this.preview = new CharacterPreview(this.el.stage);
       this.preview.setCharacter(this.character());
+      this.preview.setWeapon(catalogEntry(this.loadout.primary)!);
     } catch {
       // sem WebGL: o lobby funciona igual, só sem o boneco 3D
       this.el.stage.append(h('p', { class: 'no-3d' }, 'Seu navegador não mostrou o 3D. O lobby funciona normalmente.'));
@@ -111,7 +120,8 @@ export class Lobby {
     const soon = (label: string) => h('button', { class: 'side-btn soon', onclick: () => toast(`${label}: em breve.`) }, h('span', {}, label), h('em', {}, 'EM BREVE'));
     this.el.left.replaceChildren(
       h('button', { class: 'side-btn', onclick: () => this.open('characters') }, h('span', {}, 'Personagem')),
-      soon('Arsenal'), soon('Missões'), soon('Ranking'), soon('Amigos'),
+      h('button', { class: 'side-btn', onclick: () => this.openArmory() }, h('span', {}, 'Armazém')),
+      soon('Missões'), soon('Ranking'), soon('Amigos'),
     );
   }
 
@@ -130,6 +140,7 @@ export class Lobby {
       h('div', { class: 'row2' },
         h('button', { class: 'btn ghost', onclick: () => this.open('rooms') }, 'SALAS'),
         h('button', { class: 'btn ghost', onclick: () => this.openCreate() }, 'CRIAR SALA')),
+      this.loadoutStrip(),
       h('button', { class: 'play', onclick: () => this.quickPlay() }, h('b', {}, 'JOGAR'), h('small', {}, 'partida rápida')),
     );
   }
@@ -170,15 +181,19 @@ export class Lobby {
     else if (this.panel === 'create') content = this.createPanel();
     else if (this.panel === 'settings') content = this.settingsPanel();
     else if (this.panel === 'characters') content = this.charactersPanel();
+    else if (this.panel === 'armory') content = this.armoryPanel();
     const prev = document.activeElement;
     const keepFocus = prev instanceof HTMLElement && this.el.layer.contains(prev);
     const focusKey = keepFocus ? prev.dataset.focus : undefined;
     this.el.layer.hidden = !content;
+    const side = !room && SIDE_PANELS.includes(this.panel);
+    this.el.layer.classList.toggle('side-layer', side);
     this.el.layer.replaceChildren(...(content ? [content] : []));
     // painel aberto: o resto da tela fica fora do alcance do Tab e de leitores de tela
     for (const el of [this.el.top, this.el.left, this.el.right, this.el.stage, this.el.charBar]) el.inert = !!content;
     // painel grande cobre o personagem: para de desenhar o 3D
-    this.preview?.setActive(!content || this.panel === 'characters');
+    this.preview?.setActive(!content || side);
+    this.preview?.setShift(side ? 0.13 : 0);
     if (!content) return;
     // re-renderizou com o foco dentro: volta para o mesmo controle (marcado com data-focus);
     // painel novo ou controle sumiu: campo com autofocus, senão o primeiro botão
@@ -460,6 +475,96 @@ export class Lobby {
     if (!map.playable) { toast(`${map.name} ainda está em construção. Troque para o Porto para jogar.`, 'warn'); return; }
     this.clearTimers();
     location.href = gameUrl({ mapId: map.id, mode: r.mode, roomId: r.id });
+  }
+
+  // ----- armazém (escolher e equipar armas)
+
+  private openArmory(cls?: WeaponClass, selected?: string): void {
+    const c = cls ?? catalogEntry(this.loadout.primary)!.cls;
+    this.armory.cls = c;
+    this.armory.selected = selected ?? this.equippedOf(c) ?? weaponsOf(c)[0].id;
+    this.open('armory');
+  }
+
+  /** Arma equipada dessa categoria, se houver. */
+  private equippedOf(cls: WeaponClass): string | undefined {
+    return [this.loadout.primary, this.loadout.secondary, ...this.loadout.grenades].find((id) => catalogEntry(id)?.cls === cls);
+  }
+
+  private setLoadout(l: Loadout): void {
+    const primaryChanged = l.primary !== this.loadout.primary;
+    this.loadout = saveLoadout(l);
+    if (primaryChanged) this.preview?.setWeapon(catalogEntry(this.loadout.primary)!);
+    this.renderRight();
+    this.renderLayer();
+  }
+
+  /** Resumo do equipamento no lado direito da tela principal. */
+  private loadoutStrip(): HTMLElement {
+    const p = catalogEntry(this.loadout.primary)!, s = catalogEntry(this.loadout.secondary)!;
+    const nades = this.loadout.grenades.map((id) => catalogEntry(id)!);
+    return h('button', { class: 'loadout-mini', onclick: () => this.openArmory(), 'aria-label': `Equipamento: ${p.name}, ${s.name}. Abrir Armazém` },
+      trustedSvg(gunSvg(p), 'gun'),
+      h('span', { class: 'lm-text' }, h('b', {}, p.name), h('small', {}, `${s.name} · ${nades.length ? nades.map((g) => g.name.replace('Granada de ', '')).join(' + ') : 'sem granadas'}`)),
+      h('span', { class: 'swap' }, 'ARMAZÉM'));
+  }
+
+  private armoryPanel(): HTMLElement {
+    const a = this.armory, l = this.loadout;
+    const sel = catalogEntry(a.selected) ?? weaponsOf(a.cls)[0];
+    const slot = (label: string, id: string | undefined, onPick: () => void, onClear?: () => void, focus = '') =>
+      h('div', { class: `ls-slot${id && id === sel.id ? ' on' : ''}` },
+        h('button', { class: 'ls-main', onclick: onPick, 'data-focus': focus },
+          h('small', {}, label),
+          id ? trustedSvg(gunSvg(catalogEntry(id)!), 'gun') : h('span', { class: 'gun empty' }, 'vazio'),
+          h('b', {}, id ? catalogEntry(id)!.name : 'Escolher')),
+        onClear && id ? h('button', { class: 'ls-x', 'aria-label': `Tirar ${catalogEntry(id)!.name}`, onclick: onClear }, '✕') : null);
+    const strip = h('div', { class: 'ls' },
+      slot(SLOT_NAMES.primary, l.primary, () => this.openArmory(catalogEntry(l.primary)!.cls, l.primary), undefined, 'slot-p'),
+      slot(SLOT_NAMES.secondary, l.secondary, () => this.openArmory('pistol', l.secondary), undefined, 'slot-s'),
+      ...Array.from({ length: MAX_GRENADES }, (_, i) => slot(`${SLOT_NAMES.grenade} ${i + 1}`, l.grenades[i], () => {
+        this.armory.grenadeSlot = Math.min(i, l.grenades.length);
+        this.openArmory('grenade', l.grenades[i]);
+      }, () => this.setLoadout(unequipGrenade(l, i)), `slot-g${i}`)));
+    const tabs = h('div', { class: 'tabs', role: 'tablist' }, ...CATEGORIES.map((c) =>
+      h('button', { role: 'tab', 'data-focus': `cat-${c.cls}`, 'aria-selected': String(c.cls === a.cls), class: c.cls === a.cls ? 'on' : '',
+        onclick: () => this.openArmory(c.cls) }, c.name)));
+    const grid = h('div', { class: 'gun-grid' }, ...weaponsOf(a.cls).map((e) =>
+      h('button', { class: `gun-tile${e.id === sel.id ? ' on' : ''}`, 'aria-pressed': String(e.id === sel.id), 'data-focus': `gun-${e.id}`,
+        onclick: () => { this.armory.selected = e.id; this.renderLayer(); },
+        ondblclick: () => this.equipSelected(e) },
+      trustedSvg(gunSvg(e), 'gun'),
+      h('b', {}, e.name),
+      isEquipped(l, e.id) && h('em', { class: 'tag ok' }, 'EQUIPADA'))));
+    return this.panelShell('Armazém', [strip, tabs, h('div', { class: 'armory-body' }, grid, this.gunDetail(sel))], { wide: true });
+  }
+
+  private gunDetail(e: CatalogEntry): HTMLElement {
+    const l = this.loadout;
+    let actions: HTMLElement;
+    if (e.slot === 'grenade') {
+      actions = h('div', { class: 'row2' }, ...Array.from({ length: MAX_GRENADES }, (_, i) =>
+        h('button', { class: `btn${l.grenades[i] === e.id ? ' ghost' : ''}`, 'data-focus': `eq-g${i}`, disabled: i > l.grenades.length,
+          onclick: () => this.equipSelected(e, i) }, l.grenades[i] === e.id ? `NA GRANADA ${i + 1}` : `EQUIPAR NA ${i + 1}`)));
+    } else {
+      const on = isEquipped(l, e.id);
+      actions = h('button', { class: `btn${on ? ' ghost' : ''}`, 'data-focus': 'eq', disabled: on, onclick: () => this.equipSelected(e) },
+        on ? 'EQUIPADA' : `EQUIPAR COMO ${SLOT_NAMES[e.slot].toUpperCase()}`);
+    }
+    return h('div', { class: 'gun-detail' },
+      trustedSvg(gunSvg(e), 'gun big'),
+      h('h3', {}, e.name),
+      h('p', { class: 'muted' }, e.blurb),
+      h('div', { class: 'stats' }, ...statBars(e).map((b) =>
+        h('div', { class: 'stat' }, h('span', {}, b.label), h('i', { style: `--x:${Math.round(b.value * 100)}%` }), h('output', {}, b.text)))),
+      actions,
+      e.slot === 'primary' ? h('p', { class: 'muted' }, 'A arma principal aparece na mão do seu personagem.') : null);
+  }
+
+  private equipSelected(e: CatalogEntry, grenadeIndex?: number): void {
+    const idx = e.slot === 'grenade' ? Math.min(grenadeIndex ?? this.armory.grenadeSlot, this.loadout.grenades.length, MAX_GRENADES - 1) : undefined;
+    this.setLoadout(equip(this.loadout, e.id, idx));
+    toast(`${e.name} equipada.`);
   }
 
   // ----- personagens

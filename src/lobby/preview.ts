@@ -5,11 +5,13 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import type { CatalogEntry } from '../core/catalog';
 import type { Character } from './data';
+import { gunShape } from './gunArt';
 
 const MAX_DPR = 1.5;
 const CAM_DIST = 6.4;
-const REST_YAW = -0.35; // pose de descanso: levemente de lado, mostrando o fuzil
+const REST_YAW = 0.45; // pose de descanso: virado para a direita, a arma aparece de perfil
 
 /** Textura de gradiente radial (sombra de contato e brilho do piso). */
 function radialTexture(inner: string, outer: string): THREE.CanvasTexture {
@@ -36,6 +38,8 @@ export class CharacterPreview {
   private readonly body = new THREE.Group(); // respira
   private readonly head = new THREE.Group();
   private readonly mats: Mats;
+  private readonly gunHolder = new THREE.Group();
+  private gunGeos: THREE.BufferGeometry[] = [];
   private readonly ring: THREE.Mesh;
   private readonly disposables: { dispose(): void }[] = [];
   private readonly resizeObs: ResizeObserver;
@@ -46,6 +50,8 @@ export class CharacterPreview {
   private dragging = false;
   private lastX = 0;
   private idleFor = 0;
+  private shift = 0; // deslocamento horizontal da imagem (fração da largura)
+  private shiftTarget = 0;
 
   constructor(private readonly host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -114,7 +120,7 @@ export class CharacterPreview {
   }
 
   private buildCharacter(): void {
-    const { suit, vest, skin, accent, dark, gun } = this.mats;
+    const { suit, vest, skin, accent, dark } = this.mats;
     const b = this.body;
     // pernas
     for (const s of [-1, 1]) {
@@ -144,7 +150,7 @@ export class CharacterPreview {
     this.part(this.head, this.geo(0.19, 0.045, 0.04, 0.015), accent, 0, 0.15, 0.11); // óculos
     this.part(this.head, this.geo(0.2, 0.07, 0.05, 0.02), dark, 0, 0.06, 0.1); // máscara
     b.add(this.head);
-    // braços segurando o fuzil na frente do peito
+    // braços segurando a arma na frente do peito
     const arm = (s: number, upperX: number, upperZ: number, foreX: number): void => {
       const sh = new THREE.Group();
       sh.position.set(0.29 * s, 1.42, 0);
@@ -161,17 +167,10 @@ export class CharacterPreview {
     };
     arm(1, -0.25, 0.12, -1.25);
     arm(-1, -0.6, -0.55, -0.95);
-    // fuzil (forma genérica, original)
-    const rifle = new THREE.Group();
-    rifle.position.set(0.05, 1.06, 0.3);
-    rifle.rotation.set(0.05, 0.5, 0.25);
-    this.part(rifle, this.geo(0.07, 0.12, 0.5, 0.015), gun, 0, 0, 0);
-    this.part(rifle, this.geo(0.06, 0.1, 0.24, 0.015), dark, 0, -0.01, -0.34);
-    this.part(rifle, this.geo(0.05, 0.16, 0.08, 0.01), gun, 0, -0.12, 0.08);
-    this.part(rifle, this.geo(0.045, 0.06, 0.2, 0.01), dark, 0, 0.09, 0.02);
-    const barrel = this.part(rifle, this.track(new THREE.CylinderGeometry(0.015, 0.015, 0.3, 8)), gun, 0, 0.02, 0.38);
-    barrel.rotation.x = Math.PI / 2;
-    b.add(rifle);
+    // arma equipada (trocada por setWeapon)
+    this.gunHolder.position.set(0.05, 1.06, 0.3);
+    this.gunHolder.rotation.set(0.05, 0.5, 0.25);
+    b.add(this.gunHolder);
   }
 
   setCharacter(c: Character): void {
@@ -182,6 +181,52 @@ export class CharacterPreview {
     this.mats.accent.emissive.setHex(c.colors.accent);
     (this.ring.material as THREE.MeshBasicMaterial).color.setHex(c.colors.accent);
     this.yawVel += 4; // pequeno giro de "troca"
+  }
+
+  /** Monta a arma principal equipada a partir da mesma silhueta do Armazém. */
+  setWeapon(e: CatalogEntry): void {
+    for (const g of this.gunGeos) g.dispose();
+    this.gunGeos = [];
+    this.gunHolder.clear();
+    const s = gunShape(e);
+    const { gun, dark } = this.mats;
+    const box = (w: number, h: number, d: number, mat: THREE.Material, y: number, z: number) => {
+      const geo = new RoundedBoxGeometry(w, h, d, 1, Math.min(0.012, w / 2, h / 2, d / 2));
+      this.gunGeos.push(geo);
+      this.part(this.gunHolder, geo, mat, 0, y, z);
+    };
+    // z cresce para a frente (cano). A empunhadura fica perto da origem (onde está a mão).
+    const stockLen = s.stock === 'full' ? 0.22 : s.stock === 'short' ? 0.12 : 0;
+    const z0 = -s.body * (s.bullpup ? 0.6 : 0.35);
+    const h = s.height + 0.03;
+    if (stockLen) box(0.05, s.stock === 'full' ? h : 0.03, stockLen, dark, s.stock === 'full' ? -0.01 : 0.02, z0 - stockLen / 2);
+    box(0.07, h, s.body, gun, 0, z0 + s.body / 2);
+    box(0.045, 0.13, 0.06, dark, -h / 2 - 0.05, z0 + s.body * (s.bullpup ? 0.6 : 0.3)); // empunhadura
+    const magZ = z0 + s.body * (s.bullpup ? 0.18 : 0.55);
+    if (s.mag === 'straight' || s.mag === 'curved') box(0.04, 0.16, 0.05, dark, -h / 2 - 0.07, magZ);
+    if (s.mag === 'box') box(0.06, 0.08, e.cls === 'mg' ? 0.12 : 0.07, dark, -h / 2 - 0.04, magZ);
+    if (s.mag === 'tube') box(0.035, 0.035, s.barrel * 0.8, dark, -h / 2 + 0.005, z0 + s.body + s.barrel * 0.4);
+    if (s.scope) box(0.05, 0.05, Math.max(0.14, s.body * 0.45), dark, h / 2 + 0.04, z0 + s.body * 0.45);
+    const zEnd = z0 + s.body;
+    if (s.barrel > 0) {
+      const cyl = new THREE.CylinderGeometry(0.015, 0.015, s.barrel, 8);
+      this.gunGeos.push(cyl);
+      this.part(this.gunHolder, cyl, gun, 0, 0.01, zEnd + s.barrel / 2).rotation.x = Math.PI / 2;
+    }
+    if (s.suppressor) {
+      const cyl = new THREE.CylinderGeometry(0.028, 0.028, 0.1, 10);
+      this.gunGeos.push(cyl);
+      this.part(this.gunHolder, cyl, dark, 0, 0.01, zEnd + s.barrel + 0.05).rotation.x = Math.PI / 2;
+    }
+  }
+
+  /** Empurra o personagem para o lado (ex.: 0.22 = para a direita, abrindo espaço para um painel). */
+  setShift(f: number): void { this.shiftTarget = f; }
+
+  private applyShift(): void {
+    const { width: w, height: h } = this.renderer.domElement;
+    if (Math.abs(this.shift) < 1e-3) this.camera.clearViewOffset();
+    else this.camera.setViewOffset(w, h, -this.shift * w, 0, w, h);
   }
 
   /** Desliga o desenho quando um painel cobre o personagem (poupa GPU/bateria). */
@@ -215,6 +260,7 @@ export class CharacterPreview {
     this.camera.aspect = w / h;
     // tela estreita: afasta a câmera para o corpo inteiro caber
     this.camera.position.z = CAM_DIST * Math.max(1, 1.1 / this.camera.aspect);
+    this.applyShift(); // também atualiza a projeção
     this.camera.updateProjectionMatrix();
     if (!this.active) this.renderer.render(this.scene, this.camera);
   }
@@ -236,6 +282,11 @@ export class CharacterPreview {
       }
     }
     this.root.rotation.y = this.yaw;
+    if (this.shift !== this.shiftTarget) {
+      this.shift += (this.shiftTarget - this.shift) * (1 - Math.exp(-10 * dt));
+      if (Math.abs(this.shift - this.shiftTarget) < 1e-3) this.shift = this.shiftTarget;
+      this.applyShift();
+    }
     const breath = Math.sin(t * 1.6);
     this.body.position.y = breath * 0.006;
     this.body.scale.set(1 + breath * 0.004, 1, 1 + breath * 0.004);
@@ -250,6 +301,7 @@ export class CharacterPreview {
     this.resizeObs.disconnect();
     this.timer.disconnect();
     for (const d of this.disposables) d.dispose();
+    for (const g of this.gunGeos) g.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
