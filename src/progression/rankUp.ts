@@ -3,7 +3,7 @@
 
 import { RANKS } from './ranks';
 import { rankBadge } from './insignia';
-import { loadProgress, takePending, type PendingEvent } from './store';
+import { loadProgress, takePending, type LeaveNotice, type PendingEvent } from './store';
 import { PERF_KEYS, PERF_LABELS, rankInfo, XP_RULES } from './xp';
 
 const CSS = `
@@ -18,6 +18,7 @@ const CSS = `
 .sfbr-rk-xp{font-size:15px;color:#7fd06b;font-variant-numeric:tabular-nums}
 .sfbr-rk-xp.bad{color:#ff6a3d}
 .sfbr-rk-row{font-size:12px;color:#a8a294}
+.sfbr-rk-warn{max-width:320px;font-size:13px;color:#ffcf6b;line-height:1.4}
 .sfbr-rk-bar{width:260px;height:6px;background:rgba(255,255,255,.12)}
 .sfbr-rk-bar i{display:block;height:100%;background:#f2b233;width:var(--x);transition:width .9s ease-out}
 .sfbr-rk-ok{margin-top:8px;padding:10px 34px;border:0;background:#f2b233;color:#15130f;font:inherit;font-weight:700;letter-spacing:.12em;cursor:pointer;
@@ -42,6 +43,13 @@ function el(doc: Document, tag: string, cls: string, text = ''): HTMLElement {
   e.className = cls;
   if (text) e.textContent = text;
   return e;
+}
+
+function leaveWarn(doc: Document, n: LeaveNotice): HTMLElement {
+  const mins = XP_RULES.leaveTimeoutMinutes;
+  return el(doc, 'div', 'sfbr-rk-warn', n.blockedUntil > 0
+    ? `Castigo: ${mins} minutos sem poder iniciar partida.`
+    : `Desta vez passa. Se abandonar de novo nas próximas ${XP_RULES.leaveWindowHours} horas, fica ${mins} minutos sem poder iniciar partida.`);
 }
 
 const fmt = (n: number) => Math.round(n).toLocaleString('pt-BR');
@@ -83,6 +91,10 @@ export function showEvent(host: HTMLElement, ev: PendingEvent, xpNow: number): (
   } else {
     card.append(el(doc, 'div', ev.lost > 0 ? 'sfbr-rk-xp bad' : 'sfbr-rk-row', ev.lost > 0 ? `−${fmt(ev.lost)} XP` : 'Nenhum XP perdido'));
     card.append(el(doc, 'div', 'sfbr-rk-row', ev.lost > 0 ? 'Sair no meio da partida tira XP. A patente não cai.' : 'Você já está no começo da patente: nada a perder.'));
+    card.append(leaveWarn(doc, ev));
+  }
+  if (ev.kind === 'match' && ev.leave) {
+    card.append(el(doc, 'div', 'sfbr-rk-row', `Antes desta partida você abandonou outra: −${fmt(ev.leave.lost)} XP.`), leaveWarn(doc, ev.leave));
   }
   const bar = el(doc, 'div', 'sfbr-rk-bar');
   const fill = el(doc, 'i', '');
@@ -113,7 +125,7 @@ export function showEvent(host: HTMLElement, ev: PendingEvent, xpNow: number): (
     card.append(ok);
   } else {
     veil.addEventListener('click', close);
-    timer = window.setTimeout(close, 5000);
+    timer = window.setTimeout(close, ev.kind === 'leave' || (ev.kind === 'match' && ev.leave) ? 9000 : 5000); // aviso de castigo fica mais tempo
   }
   if (promoted) doc.addEventListener('keydown', onKey, true);
   host.append(veil);
