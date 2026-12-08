@@ -21,14 +21,28 @@ export function randomHex(bytes: number): string {
   return toHex(crypto.getRandomValues(new Uint8Array(bytes)));
 }
 
+/** crypto.subtle só existe em https/localhost. Pela rede de casa (http://192.168…) usa a versão em JS. */
+const subtle = (): SubtleCrypto | null => globalThis.crypto?.subtle ?? null;
+const noble = () => Promise.all([import('@noble/hashes/pbkdf2.js'), import('@noble/hashes/sha2.js')]);
+
 export async function hashPassword(password: string, saltHex: string, iterations = PBKDF2_ITERATIONS): Promise<string> {
-  const key = await crypto.subtle.importKey('raw', enc.encode(password.normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: fromHex(saltHex) as BufferSource, iterations }, key, 256);
+  const pw = enc.encode(password.normalize('NFKC'));
+  const salt = fromHex(saltHex);
+  const s = subtle();
+  if (!s) {
+    const [{ pbkdf2Async }, { sha256 }] = await noble();
+    // asyncTick: devolve o controle ao navegador de vez em quando (a tela não trava)
+    return toHex(await pbkdf2Async(sha256, pw, salt, { c: iterations, dkLen: 32, asyncTick: 25 }));
+  }
+  const key = await s.importKey('raw', pw as BufferSource, 'PBKDF2', false, ['deriveBits']);
+  const bits = await s.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: salt as BufferSource, iterations }, key, 256);
   return toHex(new Uint8Array(bits));
 }
 
 export async function sha256Hex(text: string): Promise<string> {
-  return toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(text))));
+  const s = subtle();
+  if (!s) { const [, { sha256 }] = await noble(); return toHex(sha256(enc.encode(text))); }
+  return toHex(new Uint8Array(await s.digest('SHA-256', enc.encode(text))));
 }
 
 /** Compara sem parar no primeiro caractere diferente. */

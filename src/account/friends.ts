@@ -7,11 +7,16 @@
 
 import { parseProgress, PROGRESS_KEY } from '../progression/store';
 import { rankInfo } from '../progression/xp';
-import { accounts, cleanTag, type Account, type AccountStore, type KV } from './accounts';
+import { cleanTag, type Account, type AccountStore, type KV } from './accounts';
+import { accountsApi, RemoteAccounts } from './remote';
 import { OWNER_KEY, stashKey } from './profileData';
 
 /** Um jogador como aparece nas listas. id = ID público de 8 dígitos. */
-export interface PlayerCard { id: string; nick: string; level: number; online: boolean }
+export interface PlayerCard {
+  id: string; nick: string; level: number; online: boolean;
+  /** onde está (só com servidor): no lobby, numa sala ou jogando */
+  where?: 'lobby' | 'room' | 'match';
+}
 
 export type SendResult = { ok: true } | { ok: false; reason: string };
 
@@ -53,13 +58,23 @@ const fold = (s: string) => s.toLocaleLowerCase('pt-BR').normalize('NFD').replac
 const friendCount = (links: Link[], x: string) => links.filter((l) => l.s === 'friends' && (l.a === x || l.b === x)).length;
 const between = (l: Link, x: string, y: string) => (l.a === x && l.b === y) || (l.a === y && l.b === x);
 
+/** Lista de contas (só dados públicos). */
+export interface Directory { directory(): Account[] }
+/** Nível e presença de uma conta (o servidor sabe quem está online). */
+export type CardInfo = (acc: Account) => Pick<PlayerCard, 'level' | 'online' | 'where'>;
+
+/**
+ * Regras dos amigos sobre um armazenamento chave/valor. No navegador (versão local) e
+ * também no servidor do jogo (server/accounts.ts usa esta mesma classe por requisição).
+ */
 export class LocalFriends implements FriendsApi {
   private readonly listeners = new Set<() => void>();
 
   constructor(
-    private readonly store: AccountStore,
+    private readonly store: Directory,
     private readonly kv: KV,
-    private readonly currentAccount: () => Promise<Account | null> = () => store.current(),
+    private readonly currentAccount: () => Promise<Account | null>,
+    private readonly info?: CardInfo,
   ) {}
 
   private links(): Link[] { return parseLinks(this.kv.getItem(FRIENDS_KEY)); }
@@ -86,7 +101,7 @@ export class LocalFriends implements FriendsApi {
 
   private card(acc: Account): PlayerCard {
     // local não tem como saber se outra pessoa está jogando: online vem com o servidor
-    return { id: acc.tag, nick: acc.nick, level: this.level(acc), online: false };
+    return { id: acc.tag, nick: acc.nick, ...(this.info?.(acc) ?? { level: this.level(acc), online: false }) };
   }
 
   private byTag(tag: string): Account | undefined {
@@ -187,11 +202,60 @@ export class LocalFriends implements FriendsApi {
   }
 }
 
+/** Amigos que conversam com o servidor do jogo (/api/friends). */
+export class RemoteFriends implements FriendsApi {
+  private readonly listeners = new Set<() => void>();
+  private timer = 0;
+  constructor(private readonly call: <T>(method: string, path: string, body?: unknown) => Promise<T>) {}
+
+  private changed() { for (const cb of [...this.listeners]) cb(); }
+
+  me() { return this.call<{ id: string; nick: string }>('GET', '/api/friends/me'); }
+  async friends() { return (await this.call<{ friends: PlayerCard[] }>('GET', '/api/friends')).friends; }
+  async search(q: string) { return (await this.call<{ results: PlayerCard[] }>('GET', `/api/friends/search?q=${encodeURIComponent(q)}`)).results; }
+  pending() { return this.call<{ incoming: PlayerCard[]; outgoing: PlayerCard[] }>('GET', '/api/friends/pending'); }
+  async sendRequest(id: string) { const r = await this.call<SendResult>('POST', '/api/friends/request', { id }); if (r.ok) this.changed(); return r; }
+  async accept(id: string) { await this.call('POST', '/api/friends/accept', { id }); this.changed(); }
+  async decline(id: string) { await this.call('POST', '/api/friends/decline', { id }); this.changed(); }
+  async remove(id: string) { await this.call('POST', '/api/friends/remove', { id }); this.changed(); }
+
+  /** pedidos novos e quem ficou online: confere a cada 10 s enquanto o painel escuta */
+  onChange(cb: () => void): () => void {
+    this.listeners.add(cb);
+    if (!this.timer) this.timer = window.setInterval(() => this.changed(), 10_000);
+    return () => {
+      this.listeners.delete(cb);
+      if (!this.listeners.size) { clearInterval(this.timer); this.timer = 0; }
+    };
+  }
+}
+
+/** Escolhe a versão quando ela for conhecida (servidor ou local) sem a tela precisar esperar. */
+class LazyFriends implements FriendsApi {
+  constructor(private readonly pick: Promise<FriendsApi>) {}
+  me() { return this.pick.then((f) => f.me()); }
+  friends() { return this.pick.then((f) => f.friends()); }
+  search(q: string) { return this.pick.then((f) => f.search(q)); }
+  pending() { return this.pick.then((f) => f.pending()); }
+  sendRequest(id: string) { return this.pick.then((f) => f.sendRequest(id)); }
+  accept(id: string) { return this.pick.then((f) => f.accept(id)); }
+  decline(id: string) { return this.pick.then((f) => f.decline(id)); }
+  remove(id: string) { return this.pick.then((f) => f.remove(id)); }
+  onChange(cb: () => void): () => void {
+    let off: (() => void) | null = null, stopped = false;
+    void this.pick.then((f) => { if (!stopped) off = f.onChange(cb); });
+    return () => { stopped = true; off?.(); };
+  }
+}
+
 let shared: FriendsApi | null = null;
-/** Amigos da conta logada. Hoje: versão local. Depois: servidor do modo online. */
+/** Amigos da conta logada: no servidor do jogo quando a página veio dele, senão a versão local. */
 export function friendsApi(): FriendsApi {
-  if (shared) return shared;
-  let kv: KV;
-  try { kv = localStorage; } catch { const m = new Map<string, string>(); kv = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) }; }
-  return (shared = new LocalFriends(accounts(), kv));
+  return (shared ??= new LazyFriends(accountsApi().then((api) => {
+    if (api instanceof RemoteAccounts) return new RemoteFriends((m, p, b) => api.call(m, p, b));
+    let kv: KV;
+    try { kv = localStorage; } catch { const m = new Map<string, string>(); kv = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) }; }
+    const store = api as AccountStore;
+    return new LocalFriends(store, kv, () => store.current());
+  })));
 }

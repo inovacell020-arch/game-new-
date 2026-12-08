@@ -59,7 +59,7 @@ export interface HudInfo {
   reloading: boolean;
 }
 
-function shotSound(d: WeaponDef): ShotSound {
+export function shotSound(d: WeaponDef): ShotSound {
   if (d.suppressed) return 'suppressed';
   if (d.cls === 'shotgun') return d.id === 'shotgun' ? 'shotgun' : 'shotgun-auto';
   if (d.cls === 'pistol') return d.damage >= 40 ? 'heavy-pistol' : 'pistol';

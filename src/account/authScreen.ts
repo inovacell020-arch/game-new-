@@ -3,7 +3,7 @@
 
 import { h } from '../lobby/dom';
 import { NAME_MAX } from '../lobby/profile';
-import { EMAIL_MAX, PASSWORD_MAX, PASSWORD_MIN, type Account, type AccountStore, type Field, type Result } from './accounts';
+import { EMAIL_MAX, PASSWORD_MAX, PASSWORD_MIN, type Account, type AccountsApi, type Field, type Result } from './accounts';
 
 type Tab = 'entrar' | 'cadastrar';
 /** Lembra só se a caixinha estava marcada da última vez (nunca a senha). */
@@ -44,9 +44,10 @@ function rememberBox(): HTMLInputElement {
   return box;
 }
 
-export function showAuth(root: HTMLElement, store: AccountStore): Promise<Account> {
+export async function showAuth(root: HTMLElement, store: AccountsApi): Promise<Account> {
+  const existing = await store.count().catch(() => 0);
   return new Promise((resolve) => {
-    let tab: Tab = store.count() > 0 ? 'entrar' : 'cadastrar';
+    let tab: Tab = existing > 0 ? 'entrar' : 'cadastrar';
 
     // ----- Entrar
     const lId = field('E-mail ou apelido', 'login', { type: 'text', autocomplete: 'username', maxlength: EMAIL_MAX, required: '' });
@@ -88,7 +89,9 @@ export function showAuth(root: HTMLElement, store: AccountStore): Promise<Accoun
       h('section', { class: 'panel auth-card', 'aria-label': 'Conta do jogador' },
         h('div', { class: 'brand auth-brand' }, h('b', {}, 'STRIKE FORCE'), h('span', {}, 'BR')),
         tablist, panes.entrar, panes.cadastrar,
-        h('p', { class: 'muted auth-note' }, 'Versão de teste: as contas ficam salvas só neste navegador. A senha nunca é guardada, só uma assinatura dela.')));
+        h('p', { class: 'muted auth-note' }, store.remote
+          ? 'Conta salva no servidor do jogo: vale em qualquer PC que entrar nele. A senha nunca é guardada, só uma assinatura dela.'
+          : 'Versão de teste: as contas ficam salvas só neste navegador. A senha nunca é guardada, só uma assinatura dela.')));
     root.append(screen);
 
     function setTab(t: Tab): void {

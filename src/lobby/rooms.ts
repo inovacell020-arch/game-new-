@@ -105,3 +105,8 @@ export function setReady(rooms: readonly Room[], id: number, playerId: string, r
   const upd = (list: Player[]) => list.map((p) => (p.id === playerId ? { ...p, ready } : p));
   return rooms.map((r) => (r.id === id ? { ...r, teamA: upd(r.teamA), teamB: upd(r.teamB) } : r));
 }
+
+/** Todos prontos (o dono não precisa marcar). */
+export function everyoneReady(r: Room): boolean {
+  return [...r.teamA, ...r.teamB].every((p) => p.ready || p.id === r.host);
+}

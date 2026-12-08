@@ -258,3 +258,16 @@ test('sons gravados carregam e tocam sem erro (tiro, explosão, de longe)', asyn
   await page.waitForTimeout(800);
   expect(errors).toEqual([]);
 });
+
+for (const map of ['vila-aurora', 'usina-7', 'mercado', 'telhado']) {
+  test(`mapa ${map}: abre pelo endereço do lobby, renderiza e não tem erros`, async ({ page }) => {
+    const errors = await start(page, `/?mapa=${map}&bots=0`);
+    await page.waitForTimeout(1500);
+    const info = await game(page, (g) => ({ calls: g.gfx.info.render.calls, id: (g as unknown as { level: { id: string } }).level.id }));
+    expect(info.id).toBe(map);
+    expect(info.calls).toBeGreaterThan(5);
+    expect(info.calls).toBeLessThan(150);
+    await page.screenshot({ path: `test-results/${map}.png` });
+    expect(errors).toEqual([]);
+  });
+}
