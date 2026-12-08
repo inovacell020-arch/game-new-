@@ -1,0 +1,6 @@
+// Patentes e XP do Strike Force BR. Sem three.js: pode ser usado no lobby e no jogo.
+export { RANKS, MAX_LEVEL, SQUADS, type Rank, type Tier } from './ranks';
+export { XP_RULES, matchXp, rankForXp, rankInfo, xpAfterLeave, type MatchReport, type MatchResult, type MatchXp, type RankInfo } from './xp';
+export { PROGRESS_KEY, loadProgress, saveProgress, reportMatchEnd, reportLeave, takePending, applyMatch, applyLeave, parseProgress, type Progress, type PendingEvent } from './store';
+export { rankBadge } from './insignia';
+export { showEvent, showPendingRankUp } from './rankUp';
