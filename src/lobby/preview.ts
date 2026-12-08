@@ -8,10 +8,15 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type { CatalogEntry } from '../core/catalog';
 import type { Character } from './data';
 import { buildGun, type GunModel } from '../game/gunModels';
-import { Choreographer, READY, type SupportTarget } from './pose';
+import { Choreographer, READY, Spring, type SupportTarget } from './pose';
 
 const DOWN = new THREE.Vector3(0, -1, 0);
+const UP = new THREE.Vector3(0, 1, 0);
 const UPPER_ARM = 0.3, FOREARM = 0.3;
+const THIGH = 0.44, SHIN = 0.42;
+/** tornozelos plantados no chão (base de combate: pé do gatilho atrás) */
+const FEET = [new THREE.Vector3(-0.15, 0.1, -0.1), new THREE.Vector3(0.14, 0.1, 0.1)];
+const KNEE_POLE = [new THREE.Vector3(-0.25, 0, 1), new THREE.Vector3(0.2, 0, 1)];
 const HIP_Y = 0.95;
 /** ponto do bolso de pente no colete (espaço do corpo) */
 const POUCH = new THREE.Vector3(0.13, 1.08, 0.22);
@@ -34,6 +39,8 @@ export function solveElbow(S: THREE.Vector3, T: THREE.Vector3, a: number, b: num
 }
 const _tmp = new THREE.Vector3();
 const _v = new THREE.Vector3(), _w = new THREE.Vector3();
+
+interface Leg { side: number; thigh: THREE.Group; shin: THREE.Group; boot: THREE.Group; hip: THREE.Vector3; knee: THREE.Vector3; foot: THREE.Vector3; pole: THREE.Vector3 }
 
 interface Arm { shoulder: THREE.Vector3; upper: THREE.Group; fore: THREE.Group; pole: THREE.Vector3; elbow: THREE.Vector3; target: THREE.Vector3 }
 
@@ -65,13 +72,23 @@ export class CharacterPreview {
   private readonly root = new THREE.Group(); // gira (arrastar)
   private readonly body = new THREE.Group(); // respira
   private readonly head = new THREE.Group();
-  private readonly upper = new THREE.Group(); // tronco para cima (inclina e abaixa)
-  private readonly anchors = { grip: new THREE.Object3D(), guard: new THREE.Object3D(), mag: new THREE.Object3D() };
+  private readonly hip = new THREE.Group(); // quadril: abaixa, passa o peso, gira e inclina o tronco
+  private readonly upper = new THREE.Group(); // tronco para cima (coordenadas do corpo, filho do quadril)
+  private readonly anchors = { grip: new THREE.Object3D(), guard: new THREE.Object3D(), mag: new THREE.Object3D(), charge: new THREE.Object3D() };
   private arms: Arm[] = [];
+  private legs: Leg[] = [];
   private readonly choreo = new Choreographer();
-  // pose atual (segue a pose-alvo suavemente)
-  private readonly cur = { gunPos: new THREE.Vector3(...READY.gunPos), gunRot: new THREE.Vector3(...READY.gunRot), headYaw: READY.headYaw, headPitch: READY.headPitch, lean: 0, crouch: 0, support: new THREE.Vector3() };
+  // pose atual: cada valor persegue a pose-alvo com uma mola (peso e assentamento)
+  private readonly sp = {
+    gun: READY.gunPos.map((v) => new Spring(v, 2.6, 0.62)).concat(READY.gunRot.map((v) => new Spring(v, 2.4, 0.6))),
+    headYaw: new Spring(READY.headYaw, 2.2, 0.8), headPitch: new Spring(READY.headPitch, 2.2, 0.8),
+    lean: new Spring(0, 1.8, 0.7), twist: new Spring(READY.twist, 1.6, 0.72), pitch: new Spring(READY.pitch, 1.8, 0.7),
+    crouch: new Spring(READY.crouch, 2.4, 0.5), hipShift: new Spring(0, 1.4, 0.65),
+    support: [new Spring(0, 4.2, 0.8), new Spring(0, 4.2, 0.8), new Spring(0, 4.2, 0.8)],
+  };
   private supportInit = false;
+  // camada de "vida" quando parado: troca o peso de pé, olha em volta
+  private idle = { shift: 0, shiftIn: 2, look: [0, 0] as [number, number], lookIn: 1 };
   private readonly mats: Mats;
   private readonly gunHolder = new THREE.Group();
   private gunModel: GunModel | null = null;
@@ -157,19 +174,23 @@ export class CharacterPreview {
   private buildCharacter(): void {
     const { suit, vest, skin, accent, dark } = this.mats;
     const b = this.body;
-    // pernas
-    for (const s of [-1, 1]) {
-      const leg = new THREE.Group();
-      leg.position.set(0.11 * s, 0.95, 0);
-      leg.rotation.z = 0.04 * s;
-      this.part(leg, this.geo(0.17, 0.46, 0.19), suit, 0, -0.23, 0);
-      this.part(leg, this.geo(0.18, 0.1, 0.2), vest, 0, -0.38, 0.02); // joelheira
-      this.part(leg, this.geo(0.15, 0.42, 0.17), suit, 0, -0.66, 0);
-      this.part(leg, this.geo(0.17, 0.11, 0.28, 0.04), dark, 0, -0.9, 0.04);
-      b.add(leg);
+    // pernas: coxa, canela e bota; a IK dobra os joelhos com os pés plantados
+    for (const [i, side] of [-1, 1].entries()) {
+      const thigh = new THREE.Group(), shin = new THREE.Group(), boot = new THREE.Group();
+      this.part(thigh, this.geo(0.18, THIGH, 0.2), suit, 0, -THIGH / 2, 0);
+      this.part(shin, this.geo(0.18, 0.1, 0.2), vest, 0, -0.02, 0.03); // joelheira
+      this.part(shin, this.geo(0.15, SHIN - 0.04, 0.17), suit, 0, -SHIN / 2, 0);
+      this.part(boot, this.geo(0.17, 0.11, 0.28, 0.04), dark, 0, -0.045, 0.04);
+      boot.rotation.y = 0.18 * side; // ponta do pé para fora
+      b.add(thigh, shin, boot);
+      this.legs.push({ side, thigh, shin, boot, hip: new THREE.Vector3(), knee: new THREE.Vector3(), foot: FEET[i], pole: KNEE_POLE[i] });
     }
     const u = this.upper;
-    b.add(u);
+    this.hip.position.y = HIP_Y;
+    u.position.y = -HIP_Y;
+    this.hip.add(u);
+    this.hip.rotation.order = 'YXZ';
+    b.add(this.hip);
     // tronco, colete e cinto
     this.part(u, this.geo(0.44, 0.54, 0.25, 0.06), suit, 0, 1.22, 0);
     this.part(u, this.geo(0.48, 0.4, 0.32, 0.05), vest, 0, 1.2, 0);
@@ -235,7 +256,9 @@ export class CharacterPreview {
     place(this.anchors.grip, m.anchors.grip, -0.03);
     place(this.anchors.guard, m.anchors.guard, 0.03);
     place(this.anchors.mag, m.anchors.mag, 0.03);
-    this.gunHolder.add(wrap, this.anchors.grip, this.anchors.guard, this.anchors.mag);
+    // alavanca de manejo: em cima, logo à frente da empunhadura
+    this.anchors.charge.position.copy(this.anchors.grip.position).add(new THREE.Vector3(0.05, 0.12, 0.06));
+    this.gunHolder.add(wrap, this.anchors.grip, this.anchors.guard, this.anchors.mag, this.anchors.charge);
     this.choreo.play('inspect'); // trocou de arma: confere a nova
   }
 
@@ -311,38 +334,58 @@ export class CharacterPreview {
     this.renderer.render(this.scene, this.camera);
   };
 
-  /** Segue a pose da coreografia e prende as mãos na arma (IK). */
+  /** Segue a pose da coreografia (com molas), põe vida no corpo parado e prende mãos e pés (IK). */
   private animate(dt: number, t: number): void {
     const target = this.choreo.update(dt);
-    const k = 1 - Math.exp(-7 * dt), c = this.cur;
-    c.gunPos.lerp(_v.set(...target.gunPos), k);
-    c.gunRot.lerp(_v.set(...target.gunRot), k);
-    c.headYaw += (target.headYaw - c.headYaw) * k;
-    c.headPitch += (target.headPitch - c.headPitch) * k;
-    c.lean += (target.lean - c.lean) * k;
-    c.crouch += (target.crouch - c.crouch) * k;
-    // respiração e balanço do peso
-    const breath = Math.sin(t * 1.6), sway = Math.sin(t * 0.55);
-    const lean = c.lean + sway * 0.012;
-    this.upper.rotation.z = lean;
-    this.upper.position.set(Math.sin(lean) * HIP_Y, HIP_Y - Math.cos(lean) * HIP_Y - c.crouch + breath * 0.005, 0);
-    this.gunHolder.position.copy(c.gunPos).y += breath * 0.004;
-    this.gunHolder.rotation.set(c.gunRot.x + breath * 0.01, c.gunRot.y, c.gunRot.z);
-    this.head.rotation.set(c.headPitch + Math.sin(t * 0.7) * 0.02, c.headYaw + Math.sin(t * 0.45) * 0.06, 0);
+    const busy = this.choreo.current !== null;
+    const id = this.idle, sp = this.sp;
+    // parado: de tempos em tempos passa o peso para o outro pé e corre os olhos
+    if ((id.shiftIn -= dt) <= 0) { id.shift = (Math.random() * 2 - 1) * 0.035; id.shiftIn = 2.5 + Math.random() * 3.5; }
+    if ((id.lookIn -= dt) <= 0) { id.look = [(Math.random() * 2 - 1) * 0.22, (Math.random() * 2 - 1) * 0.07]; id.lookIn = 1 + Math.random() * 2.2; }
+    const calm = busy ? 0.3 : 1;
+    const g = [...target.gunPos, ...target.gunRot];
+    const gun = sp.gun.map((s, i) => s.update(g[i], dt));
+    const shift = sp.hipShift.update(target.hipShift + id.shift * calm, dt);
+    const crouch = sp.crouch.update(target.crouch, dt);
+    const twist = sp.twist.update(target.twist, dt);
+    const pitch = sp.pitch.update(target.pitch, dt);
+    // o tronco inclina contra o quadril para manter o equilíbrio
+    const lean = sp.lean.update(target.lean - shift * 0.9, dt);
+    const headYaw = sp.headYaw.update(target.headYaw + id.look[0] * calm, dt);
+    const headPitch = sp.headPitch.update(target.headPitch + id.look[1] * calm, dt);
+    // respiração (~17 por minuto) e um tremor leve de segurar o peso da arma
+    const breath = Math.sin(t * 1.8);
+    const hold = Math.sin(t * 1.3) * 0.010 + Math.sin(t * 2.9 + 1.7) * 0.005;
+    this.hip.position.set(shift, HIP_Y - crouch + breath * 0.004, Math.max(0, crouch) * 0.25);
+    this.hip.rotation.set(pitch - breath * 0.012 + crouch * 0.6, twist, lean);
+    this.gunHolder.position.set(gun[0], gun[1] + breath * 0.005, gun[2]);
+    this.gunHolder.rotation.set(gun[3] + breath * 0.012 + hold, gun[4] + hold * 0.8, gun[5]);
+    // cabeça estabiliza: desfaz parte do giro e da inclinação do tronco
+    this.head.rotation.set(headPitch - (pitch + crouch * 0.6) * 0.6, headYaw - twist * 0.35, -lean * 0.7);
+    this.root.updateMatrixWorld(true);
     // mãos
-    this.upper.updateMatrixWorld(true);
     const [trigger, support] = this.arms;
     this.toUpper(this.anchors.grip, trigger.target);
     const want = this.supportPoint(target.support, _w);
-    if (!this.supportInit) { this.cur.support.copy(want); this.supportInit = true; }
-    this.cur.support.lerp(want, 1 - Math.exp(-9 * dt));
-    support.target.copy(this.cur.support);
+    if (!this.supportInit) { sp.support.forEach((s, i) => { s.x = want.getComponent(i); }); this.supportInit = true; }
+    support.target.set(sp.support[0].update(want.x, dt), sp.support[1].update(want.y, dt), sp.support[2].update(want.z, dt));
     for (const arm of this.arms) {
       solveElbow(arm.shoulder, arm.target, UPPER_ARM, FOREARM, arm.pole, arm.elbow);
       arm.upper.position.copy(arm.shoulder);
       arm.upper.quaternion.setFromUnitVectors(DOWN, _v.subVectors(arm.elbow, arm.shoulder).normalize());
       arm.fore.position.copy(arm.elbow);
       arm.fore.quaternion.setFromUnitVectors(DOWN, _v.subVectors(arm.target, arm.elbow).normalize());
+    }
+    // pernas: articulação do quadril acompanha a pélvis; pés ficam no chão
+    for (const leg of this.legs) {
+      leg.hip.set(0.11 * leg.side, HIP_Y - 0.02, 0).applyAxisAngle(UP, twist * 0.3);
+      leg.hip.x += shift; leg.hip.y -= crouch; leg.hip.z += Math.max(0, crouch) * 0.25;
+      solveElbow(leg.hip, leg.foot, THIGH, SHIN, leg.pole, leg.knee);
+      leg.thigh.position.copy(leg.hip);
+      leg.thigh.quaternion.setFromUnitVectors(DOWN, _v.subVectors(leg.knee, leg.hip).normalize());
+      leg.shin.position.copy(leg.knee);
+      leg.shin.quaternion.setFromUnitVectors(DOWN, _v.subVectors(leg.foot, leg.knee).normalize());
+      leg.boot.position.copy(leg.foot);
     }
   }
 
@@ -354,6 +397,7 @@ export class CharacterPreview {
   private supportPoint(s: SupportTarget, out: THREE.Vector3): THREE.Vector3 {
     if (s === 'pouch') return out.copy(POUCH);
     if (s === 'chest') return out.copy(CHEST);
+    if (s === 'charge') return this.toUpper(this.anchors.charge, out);
     return this.toUpper(s === 'mag' ? this.anchors.mag : this.anchors.guard, out);
   }
 
