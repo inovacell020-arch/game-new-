@@ -4,10 +4,12 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AccountsDb, accountRoutes } from '../server/accounts';
+import { jsonStore, sqliteStore } from '../server/store';
+import { existsSync, writeFileSync } from 'node:fs';
 
 async function boot(presence: (id: string) => 'offline' | 'lobby' | 'room' | 'match' = () => 'offline') {
-  const file = join(mkdtempSync(join(tmpdir(), 'sfbr-')), 'contas.json');
-  const db = new AccountsDb(file, Date.now, 1000);
+  const file = join(mkdtempSync(join(tmpdir(), 'sfbr-')), 'contas.db');
+  const db = new AccountsDb(sqliteStore(file), Date.now, 1000);
   const route = accountRoutes(db, presence);
   const server: Server = createServer(async (req, res) => { if (!(await route(req, res))) res.writeHead(404).end(); });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
@@ -31,8 +33,10 @@ describe('contas no servidor', () => {
     expect(r.data.account.tag).toMatch(/^[1-9]\d{7}$/);
     const token = r.data.token as string;
     expect((await s.call('GET', '/api/auth/me', undefined, token)).data.account.nick).toBe('Biel');
-    expect(readFileSync(s.file, 'utf8')).not.toContain('segredo1');
-    expect(readFileSync(s.file, 'utf8')).not.toContain(token);
+    const raw = readFileSync(s.file).toString('latin1') + (existsSync(`${s.file}-wal`) ? readFileSync(`${s.file}-wal`).toString('latin1') : '');
+    expect(raw).toContain('biel@x.com'); // está mesmo no banco
+    expect(raw).not.toContain('segredo1');
+    expect(raw).not.toContain(token);
     expect((await s.call('POST', '/api/auth/login', { login: 'biel', password: 'errada1' })).data).toMatchObject({ ok: false, field: 'login' });
     const l = await s.call('POST', '/api/auth/login', { login: 'BIEL', password: 'segredo1', remember: false });
     expect(l.data.ok).toBe(true);
@@ -44,13 +48,36 @@ describe('contas no servidor', () => {
     await s.close();
   });
 
-  it('dados sobrevivem a reiniciar o servidor', async () => {
+  it('dados sobrevivem a reiniciar o servidor (banco SQLite)', async () => {
     const s = await boot();
     const r = await s.reg('ana@x.com', 'Ana');
+    const b = await s.reg('b@x.com', 'Beto');
+    await s.call('POST', '/api/friends/request', { id: r.data.account.tag }, b.data.token);
     await s.close();
-    const again = new AccountsDb(s.file, Date.now, 1000);
+    s.db.close();
+    const again = new AccountsDb(sqliteStore(s.file), Date.now, 1000);
     expect(again.verify(r.data.token)?.nick).toBe('Ana');
-    expect(again.count).toBe(1);
+    expect(again.count).toBe(2);
+    expect(again.byTag(r.data.account.tag)?.email).toBe('ana@x.com');
+    const pend = await again.friendsOf(again.verify(r.data.token)!, () => 'offline').pending();
+    expect(pend.incoming.map((p) => p.nick)).toEqual(['Beto']);
+    expect((await again.login('ana', 'segredo1', false)).ok).toBe(true);
+    again.close();
+  });
+
+  it('contas do contas.json antigo passam para o banco na primeira vez', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sfbr-'));
+    const old = new AccountsDb(jsonStore(join(dir, 'contas.json')), Date.now, 1000);
+    const r = await old.register({ email: 'velho@x.com', nick: 'Velho', password: 'segredo1', confirm: 'segredo1', remember: true });
+    // formato da 1ª versão: amigos como texto
+    const legacy = JSON.parse(readFileSync(join(dir, 'contas.json'), 'utf8'));
+    writeFileSync(join(dir, 'contas.json'), JSON.stringify({ v: 1, accounts: legacy.accounts, friends: '{"v":1,"links":[]}' }));
+    const db = new AccountsDb(sqliteStore(join(dir, 'contas.db')), Date.now, 1000);
+    expect(db.count).toBe(1);
+    expect(db.verify(r.token)?.nick).toBe('Velho');
+    expect(existsSync(join(dir, 'contas.json'))).toBe(false);
+    expect(existsSync(join(dir, 'contas.json.migrado-para-banco'))).toBe(true);
+    db.close();
   });
 
   it('amigos entre duas contas, com presença e nível', async () => {
@@ -61,8 +88,11 @@ describe('contas no servidor', () => {
     const ana = anaR.token as string;
     await s.call('POST', '/api/auth/level', { level: 12 }, ana);
     const found = await s.call('GET', '/api/friends/search?q=an', undefined, biel.token);
-    // ainda não é amiga: não mostra se está online
+    // busca por apelido, ainda não é amiga: não mostra se está online
     expect(found.data.results).toEqual([{ id: anaR.account.tag, nick: 'Ana', level: 12, online: false }]);
+    // busca pelo ID exato (que a Ana passou): mostra que ela está online e onde
+    const byId = await s.call('GET', `/api/friends/search?q=%23${anaR.account.tag}`, undefined, biel.token);
+    expect(byId.data.results).toEqual([{ id: anaR.account.tag, nick: 'Ana', level: 12, online: true, where: 'match' }]);
     expect((await s.call('POST', '/api/friends/request', { id: `#${anaR.account.tag}` }, biel.token)).data).toEqual({ ok: true });
     expect((await s.call('GET', '/api/friends/pending', undefined, ana)).data.incoming[0].nick).toBe('Biel');
     await s.call('POST', '/api/friends/accept', { id: biel.account.tag }, ana);
