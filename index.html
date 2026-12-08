@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Strike Force BR</title>
+  <meta name="claude:search" content="Strike Force BR é um FPS tático em 3D para navegador. O jogador anda por um pátio portuário com contêineres e um armazém ao entardecer, escolhe no Armazém entre fuzis, submetralhadoras, escopetas, armas de precisão com luneta, metralhadora, pistolas e granadas de fragmentação, luz e fumaça, quebra caixas, barris e vidros, e ajusta a qualidade gráfica num painel. Lembra jogos de tiro em primeira pessoa online.">
+  <link rel="icon" href="data:,">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <div id="app"></div>
+
+  <div id="blast" aria-hidden="true"></div>
+  <div id="smoke-veil" aria-hidden="true"></div>
+  <div id="scope" aria-hidden="true"><i></i></div>
+  <div id="flashbang" aria-hidden="true"></div>
+  <div id="hurt" aria-hidden="true"></div>
+  <!-- casinha: sempre visível no topo, volta ao lobby (com o mouse preso, Esc solta e aí é só clicar) -->
+  <a id="home" class="home-btn" href="./lobby.html" title="Voltar ao lobby (Esc solta o mouse)" aria-label="Voltar ao lobby">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.2 12 3.5l9 7.7" /><path d="M5.5 9.5V20h4.6v-5.6h3.8V20h4.6V9.5" /></svg>
+    <span>Lobby</span>
+  </a>
+  <div id="hud" aria-hidden="true">
+    <div id="crosshair"></div>
+    <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
+    <div id="dmg"></div>
+    <div id="score">ABATES <b id="kills">0</b> · MORTES <b id="deaths">0</b></div>
+    <div id="death" hidden><div class="title">ELIMINADO</div><div id="death-sub"></div></div>
+    <div id="health-box" class="frame">
+      <div class="label">VIDA</div>
+      <div class="bar"><div id="health-fill" class="fill"></div></div>
+      <div id="health" class="num">100</div>
+    </div>
+    <div id="ammo-box" class="frame right">
+      <div class="num" id="ammo">030</div>
+      <div class="bar"><div id="ammo-fill" class="fill"></div></div>
+      <div class="label"><span id="weapon-name">Fuzil R-47</span> · reserva <span id="reserve">120</span></div>
+      <div id="slots"><span data-slot="1" class="on">1</span><span data-slot="2">2</span><span data-slot="3">3</span></div>
+      <div id="reload" hidden>RECARREGANDO</div>
+    </div>
+    <div id="notice" hidden><div class="kicker" id="notice-kicker"></div><div class="title" id="notice-title"></div></div>
+    <svg id="stance" viewBox="0 0 24 32" aria-hidden="true"><circle cx="12" cy="5" r="3.2"/><path id="stance-body" d="M9 10h6l1 9h-2l-1 11h-2l-1-11H8z"/></svg>
+    <div id="stats"><b id="fps">0</b> FPS · <span id="ms">0</span> ms · pior <span id="worst">0</span> ms<br><span id="calls">0</span> desenhos · <span id="tris">0</span> triângulos · <span id="res"></span></div>
+  </div>
+
+
+  <section id="menu">
+    <div class="card">
+      <p class="kicker">Treino · 2 bots inimigos</p>
+      <h1>Strike Force <span>BR</span></h1>
+      <p class="map">Mapa: Porto (anoitecer)</p>
+      <nav class="menu-list" aria-label="Menu da partida">
+        <button id="play" disabled>Carregando…</button>
+        <button class="menu-btn" data-panel="controls" aria-expanded="false">Controles</button>
+        <button class="menu-btn" data-panel="settings" aria-expanded="false">Configurações</button>
+        <button class="menu-btn" data-panel="team" aria-expanded="false">Escolher time <b id="team-now"></b></button>
+      </nav>
+      <p id="hint" class="hint"></p>
+      <div id="panel-controls" class="menu-panel" hidden>
+        <ul class="keys">
+          <li><kbd>W A S D</kbd> andar</li><li><kbd>Shift</kbd> correr</li>
+          <li><kbd>Espaço</kbd> pular</li><li><kbd>C</kbd> agachar</li>
+          <li><kbd>Mouse</kbd> atirar</li><li><kbd>Botão direito</kbd> mirar / luneta</li><li><kbd>R</kbd> recarregar</li>
+          <li><kbd>1 2</kbd> armas</li><li><kbd>3 4</kbd> granadas</li><li><kbd>Q</kbd> arma anterior</li>
+          <li><kbd>Esc</kbd> pausar e menu</li>
+        </ul>
+      </div>
+      <div id="panel-settings" class="menu-panel" hidden>
+        <div id="gui"></div>
+      </div>
+      <div id="panel-team" class="menu-panel" hidden>
+        <div id="teams" class="teams" role="radiogroup" aria-label="Time"></div>
+      </div>
+    </div>
+  </section>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
