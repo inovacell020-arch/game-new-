@@ -251,7 +251,7 @@ export class OnlineGame {
     if (!def) return;
     const from = new THREE.Vector3(...o), d = new THREE.Vector3(...dir).normalize();
     const eye = this.d.camera.position;
-    this.d.sfx.shot(shotSound(def), from.distanceTo(eye));
+    this.d.sfx.shot(shotSound(def), from.distanceTo(eye), from);
     const r = this.remotes.get(id);
     if (r) r.firedThisFrame = true;
     const muzzle = from.clone().addScaledVector(d, 0.9);
@@ -260,13 +260,14 @@ export class OnlineGame {
     // passou perto da cabeça: zune
     this.ray.set(from, d);
     const near = this.ray.distanceToPoint(eye);
-    if (near < 1.5 && eye.clone().sub(from).dot(d) > 0) this.d.sfx.whiz(near);
+    const along = eye.clone().sub(from).dot(d);
+    if (near < 1.5 && along > 0) this.d.sfx.whiz(near, from.clone().addScaledVector(d, along), def.cls !== 'pistol' && def.cls !== 'smg');
     const hit = this.d.physics.raycast(from, d, def.range);
     if (hit) {
       const surface = hit.box ? this.d.surfaces.get(hit.box) ?? 'concrete' : 'concrete';
       this.d.effects.impact(surface, hit.point, hit.normal);
       const dist = hit.point.distanceTo(eye);
-      if (dist < 25) this.d.sfx.impact(surface, dist);
+      if (dist < 25) this.d.sfx.impact(surface, dist, hit.point);
     }
   }
 

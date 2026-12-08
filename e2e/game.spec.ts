@@ -240,6 +240,25 @@ test('menu: Jogar, Controles, Configurações e Escolher time', async ({ page })
   expect(errors).toEqual([]);
 });
 
+test('sons gravados carregam e tocam sem erro (tiro, explosão, de longe)', async ({ page }) => {
+  const errors = await start(page);
+  // todos os grupos de som gravado decodificados no navegador
+  await expect.poll(() => page.evaluate(() => {
+    const s = (window as unknown as { __sfbrSfx: { has(k: string): boolean } }).__sfbrSfx;
+    return ['pistol', 'heavy-pistol', 'smg', 'rifle', 'mg', 'shotgun', 'sniper', 'far-light', 'far-heavy', 'explosion', 'explosion-far'].filter((k) => !s.has(k));
+  }), { timeout: 20_000 }).toEqual([]);
+  await fire(page, 600);
+  await page.evaluate(() => {
+    const w = window as unknown as { __sfbrSfx: { shot(id: string, d?: number, p?: unknown): void; explosion(d: number, p?: unknown): void; whiz(n: number, p?: unknown): void }; __sfbr: { gfx: { camera: { position: { clone(): { x: number } } } } } };
+    const sfx = w.__sfbrSfx, gfx = w.__sfbr.gfx;
+    const far = gfx.camera.position.clone(); far.x += 80;
+    for (const id of ['pistol', 'heavy-pistol', 'smg', 'rifle', 'mg', 'shotgun', 'shotgun-auto', 'sniper', 'suppressed']) { sfx.shot(id); sfx.shot(id, 12, far); sfx.shot(id, 80, far); }
+    sfx.explosion(4, far); sfx.explosion(70, far); sfx.whiz(0.5, far);
+  });
+  await page.waitForTimeout(800);
+  expect(errors).toEqual([]);
+});
+
 for (const map of ['vila-aurora', 'usina-7', 'mercado', 'telhado']) {
   test(`mapa ${map}: abre pelo endereço do lobby, renderiza e não tem erros`, async ({ page }) => {
     const errors = await start(page, `/?mapa=${map}&bots=0`);

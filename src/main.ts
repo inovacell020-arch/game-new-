@@ -59,6 +59,16 @@ gfx.setFog(level.look.fogColor, level.look.fogDensity);
 level.colliders.push(...(await addSigns(level.root, level.signs)));
 const physics = new PhysicsWorld(level.colliders, level.spawns[0].clone());
 const sfx = new Sfx();
+// parede entre o som e o ouvido: abafa (um raio por som ouvido)
+const earTo = new THREE.Vector3();
+sfx.listen(gfx.camera, (from) => {
+  earTo.copy(from).sub(gfx.camera.position);
+  const len = earTo.length();
+  if (len < 0.5) return false;
+  const hit = physics.raycast(gfx.camera.position, earTo.divideScalar(len), len);
+  return !!hit && hit.distance < len - 0.6;
+});
+Object.assign(window, { __sfbrSfx: sfx }); // testes automáticos
 const effects = new Effects();
 gfx.scene.add(effects.root);
 const destructibles = new Destructibles(level.colliders, level.props);
@@ -73,7 +83,7 @@ destructibles.onBreak = (e) => {
   const dist = e.center.distanceTo(gfx.camera.position);
   if (e.kind === 'explosion') {
     effects.explosion(e.center);
-    sfx.explosion(dist);
+    sfx.explosion(dist, e.center);
     // tremor proporcional à distância e clarão na tela inteira
     weapon.recoil.trauma = Math.min(1, weapon.recoil.trauma + Math.max(0, 1.1 - dist / 22));
     const a = Math.max(0.12, 0.5 - dist / 60);
@@ -82,8 +92,8 @@ destructibles.onBreak = (e) => {
     return;
   }
   effects.burst(e);
-  if (e.kind === 'glass') sfx.impact('glass', dist);
-  else sfx.breakSound(e.kind === 'crate' ? 'wood' : 'barrel', dist);
+  if (e.kind === 'glass') sfx.impact('glass', dist, e.center);
+  else sfx.breakSound(e.kind === 'crate' ? 'wood' : 'barrel', dist, e.center);
 };
 // tilintar da cápsula ao bater no chão (só as que caem perto)
 effects.shells.onBounce = (p) => { if (p.distanceToSquared(gfx.camera.position) < 100) sfx.shell(); };
@@ -234,7 +244,7 @@ function detonate(g: LiveGrenade) {
   combat.heardShot(pos); // estouro chama a atenção dos bots
   if (g.def.kind === 'frag') {
     effects.explosion(pos);
-    sfx.explosion(dist);
+    sfx.explosion(dist, pos);
     weapon.recoil.trauma = Math.min(1, weapon.recoil.trauma + Math.max(0, 1.1 - dist / 22));
     blastFlash.animate([{ opacity: Math.max(0.12, 0.5 - dist / 60) }, { opacity: 0 }], { duration: 160, easing: 'ease-out' });
     combat.explosion(pos, { damage: g.def.damage, radius: g.def.radius, by: 'sua granada' });
@@ -260,16 +270,16 @@ function detonate(g: LiveGrenade) {
       }
     }
     if (amount > 0.04) flashEl.animate([{ opacity: 1 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], { duration: 500 + amount * 4200, easing: 'ease-in' });
-    sfx.flashbang(dist, amount);
+    sfx.flashbang(dist, amount, pos);
     combat.flashbang(pos, g.def.radius);
   } else {
     effects.smokeCloud(pos, g.def.radius, SMOKE_TIME);
     combat.addSmoke(pos, g.def.radius, SMOKE_TIME);
-    sfx.smokePop(dist);
+    sfx.smokePop(dist, pos);
   }
 }
 const grenadeEvents = {
-  bounce: (g: LiveGrenade, speed: number) => sfx.clink(g.pos.distanceTo(gfx.camera.position), speed),
+  bounce: (g: LiveGrenade, speed: number) => sfx.clink(g.pos.distanceTo(gfx.camera.position), speed, g.pos),
   detonate,
 };
 
