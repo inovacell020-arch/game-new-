@@ -183,3 +183,21 @@ describe('sessões em várias abas', () => {
     expect(await reg(store, { password: 'café123', confirm: 'café123' })).toMatchObject({ ok: true });
   });
 });
+
+describe('sem crypto.subtle (jogo aberto pelo IP da rede, http)', () => {
+  it('a versão em JS dá o mesmo hash e o cadastro/entrada funcionam', async () => {
+    const salt = Buffer.from('salt').toString('hex');
+    const viaSubtle = await hashPassword('password', salt, 1000);
+    const real = globalThis.crypto.subtle;
+    Object.defineProperty(globalThis.crypto, 'subtle', { value: undefined, configurable: true });
+    try {
+      expect(await hashPassword('password', salt, 1000)).toBe(viaSubtle);
+      const { store } = setup();
+      expect(await reg(store)).toMatchObject({ ok: true });
+      expect(await store.current()).toMatchObject({ nick: 'Biel' });
+      expect(await store.login('biel', 'segredo1', true)).toMatchObject({ ok: true });
+    } finally {
+      Object.defineProperty(globalThis.crypto, 'subtle', { value: real, configurable: true });
+    }
+  });
+});
