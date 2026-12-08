@@ -17,6 +17,7 @@ import { lampEffects } from './world/lighting';
 import { Combat, PLAYER_RESPAWN } from './game/combat';
 import { yawTo } from './core/bots';
 import { reportMatchEnd, type MatchResult } from './progression';
+import { TEAMS, loadTeam, rivalOf, saveTeam, teamById, type TeamId } from './core/team';
 import { applyPreset, CUSTOM, loadSettings, matchPreset, PRESETS, RANGES, SHADOW_RES, type PresetName, type Settings } from './core/settings';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -252,10 +253,40 @@ const play = $('play') as HTMLButtonElement;
 
 function setPlaying(on: boolean) {
   menu.hidden = on;
-  if (on && !greeted) { greeted = true; notice('Treino · Porto ao anoitecer', '2 bots estão caçando você'); }
+  if (on && !greeted) { greeted = true; notice(`Treino · time ${teamById(team)!.name}`, `2 bots ${rivalOf(team).name} estão caçando você`); }
+  if (on) openPanel(null);
   document.body.classList.toggle('playing', on);
   if (!on) { keys.clear(); weapon.setTrigger(false); weapon.setAim(false); }
 }
+// ---------- Menu: 1 Jogar, 2 Controles, 3 Configurações, 4 Escolher time
+const menuBtns = [...document.querySelectorAll<HTMLButtonElement>('.menu-btn')];
+function openPanel(name: string | null) {
+  for (const b of menuBtns) {
+    const on = b.dataset.panel === name;
+    b.setAttribute('aria-expanded', String(on));
+    $(`panel-${b.dataset.panel}`).hidden = !on;
+  }
+}
+for (const b of menuBtns) b.addEventListener('click', () => openPanel(b.getAttribute('aria-expanded') === 'true' ? null : b.dataset.panel!));
+
+let team: TeamId = loadTeam();
+function applyTeam() {
+  const mine = teamById(team)!, rival = rivalOf(team);
+  $('team-now').textContent = mine.name;
+  $('team-now').style.color = mine.css;
+  combat.views.setTeamColor(rival.color);
+  for (const el of document.querySelectorAll<HTMLButtonElement>('.team')) el.setAttribute('aria-checked', String(el.dataset.team === team));
+}
+for (const t of TEAMS) {
+  const el = document.createElement('button');
+  el.className = 'team'; el.dataset.team = t.id; el.setAttribute('role', 'radio');
+  el.style.setProperty('--team', t.css);
+  el.innerHTML = `<strong>${t.name}</strong><span>${t.motto}</span>`;
+  el.addEventListener('click', () => { team = t.id; saveTeam(team); applyTeam(); });
+  $('teams').append(el);
+}
+applyTeam();
+
 let unlockedAt = -Infinity;
 function enterDragMode() {
   dragMode = true; setPlaying(true);
@@ -296,7 +327,6 @@ addEventListener('mousemove', (e) => {
   look.dx += e.movementX; look.dy += e.movementY;
 });
 addEventListener('keydown', (e) => {
-  if (e.code === 'KeyG') $('gui').classList.toggle('hidden');
   if (!locked && !dragMode) return;
   keys.add(e.code);
   if (e.code === 'Escape' && dragMode) { dragMode = false; setPlaying(false); }

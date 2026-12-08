@@ -137,10 +137,19 @@ export class BotViews {
   private views: OneBot[] = [];
   private feet = new THREE.Vector3();
 
+  private band: THREE.MeshStandardMaterial;
+
   constructor(bots: readonly Bot[], blobMap: THREE.Texture) {
     const m = mats(), flash = flashTexture();
+    this.band = m.band;
     const blobMat = new THREE.MeshBasicMaterial({ color: 0, alphaMap: blobMap, transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
     for (let i = 0; i < bots.length; i++) { const v = new OneBot(m, flash, blobMat); this.views.push(v); this.root.add(v.root); }
+  }
+
+  /** cor da braçadeira = cor do time dos bots */
+  setTeamColor(hex: number) {
+    this.band.emissive.setHex(hex);
+    this.band.color.setHex(hex).multiplyScalar(0.3);
   }
 
   update(bots: readonly Bot[], dt: number, alpha: (b: Bot, out: THREE.Vector3) => THREE.Vector3) {

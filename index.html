@@ -46,22 +46,34 @@
     <div id="stats"><b id="fps">0</b> FPS · <span id="ms">0</span> ms · pior <span id="worst">0</span> ms<br><span id="calls">0</span> desenhos · <span id="tris">0</span> triângulos · <span id="res"></span></div>
   </div>
 
-  <div id="gui"></div>
 
   <section id="menu">
     <div class="card">
       <p class="kicker">Treino · 2 bots inimigos</p>
       <h1>Strike Force <span>BR</span></h1>
       <p class="map">Mapa: Porto (anoitecer)</p>
-      <button id="play" disabled>Carregando…</button>
+      <nav class="menu-list" aria-label="Menu da partida">
+        <button id="play" disabled>Carregando…</button>
+        <button class="menu-btn" data-panel="controls" aria-expanded="false"><span class="n">2</span> Controles</button>
+        <button class="menu-btn" data-panel="settings" aria-expanded="false"><span class="n">3</span> Configurações</button>
+        <button class="menu-btn" data-panel="team" aria-expanded="false"><span class="n">4</span> Escolher time <b id="team-now"></b></button>
+      </nav>
       <p id="hint" class="hint"></p>
-      <ul class="keys">
-        <li><kbd>W A S D</kbd> andar</li><li><kbd>Shift</kbd> correr</li>
-        <li><kbd>Espaço</kbd> pular</li><li><kbd>C</kbd> agachar</li>
-        <li><kbd>Mouse</kbd> atirar</li><li><kbd>Botão direito</kbd> mirar / luneta</li><li><kbd>R</kbd> recarregar</li>
-        <li><kbd>1 2</kbd> armas</li><li><kbd>3 4</kbd> granadas</li><li><kbd>Q</kbd> arma anterior</li>
-        <li><kbd>Esc</kbd> pausar</li><li><kbd>G</kbd> painel gráfico</li>
-      </ul>
+      <div id="panel-controls" class="menu-panel" hidden>
+        <ul class="keys">
+          <li><kbd>W A S D</kbd> andar</li><li><kbd>Shift</kbd> correr</li>
+          <li><kbd>Espaço</kbd> pular</li><li><kbd>C</kbd> agachar</li>
+          <li><kbd>Mouse</kbd> atirar</li><li><kbd>Botão direito</kbd> mirar / luneta</li><li><kbd>R</kbd> recarregar</li>
+          <li><kbd>1 2</kbd> armas</li><li><kbd>3 4</kbd> granadas</li><li><kbd>Q</kbd> arma anterior</li>
+          <li><kbd>Esc</kbd> pausar e menu</li>
+        </ul>
+      </div>
+      <div id="panel-settings" class="menu-panel" hidden>
+        <div id="gui"></div>
+      </div>
+      <div id="panel-team" class="menu-panel" hidden>
+        <div id="teams" class="teams" role="radiogroup" aria-label="Time"></div>
+      </div>
     </div>
   </section>
 
