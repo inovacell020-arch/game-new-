@@ -1,0 +1,47 @@
+import { test, expect } from '@playwright/test';
+
+// Lobby no navegador: abre sem erro, cria sala, entra pela lista, salva configurações
+// e o botão de iniciar leva ao jogo com mapa, modo e sala no endereço.
+
+test('lobby: criar sala, ficar pronto e abrir o jogo', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.goto('/lobby.html');
+  await expect(page.locator('.stage canvas')).toBeVisible();
+
+  // criar sala no Porto, modo Todos contra Todos, sozinho: pode iniciar na hora
+  await page.getByRole('button', { name: 'CRIAR SALA' }).first().click();
+  await page.getByLabel('Nome da sala').fill('<b>teste</b>');
+  await page.getByLabel('Modo', { exact: true }).selectOption('ffa');
+  await page.getByLabel('Mapa', { exact: true }).selectOption('porto');
+  await page.getByRole('button', { name: 'CRIAR', exact: true }).click();
+  const view = page.locator('.room-view');
+  await expect(view).toBeVisible();
+  await expect(view.locator('h2')).toContainText('<b>teste</b>'); // texto, não HTML
+  await view.getByRole('button', { name: /INICIAR/ }).click();
+  await expect(page).toHaveURL(/index\.html\?mapa=porto&modo=ffa&sala=\d+/);
+  expect(errors).toEqual([]);
+});
+
+test('lobby: lista de salas e configurações salvas para o jogo', async ({ page }) => {
+  await page.goto('/lobby.html');
+  await page.getByRole('button', { name: 'SALAS' }).click();
+  await page.getByRole('tab', { name: 'Missão Bomba' }).click();
+  const rows = page.locator('.room-row:not(.head)');
+  await expect(rows.first()).toBeVisible();
+  for (const t of await rows.locator(':nth-child(3)').allTextContents()) expect(t).toBe('Missão Bomba');
+  await page.getByRole('searchbox').fill('zzzz-nada');
+  await expect(page.getByText('Nenhuma sala encontrada.')).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Configurações' }).click();
+  await page.getByRole('button', { name: 'Alto' }).click();
+  await page.getByLabel('Apelido').fill('Biel');
+  await page.getByLabel('Apelido').press('Tab');
+  await page.reload();
+  await expect(page.locator('.who b')).toHaveText('Biel');
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('sfbr-graficos-v3') ?? '{}'));
+  expect(saved.preset).toBe('Alto');
+  expect(saved.bloom).toBe(true);
+});
