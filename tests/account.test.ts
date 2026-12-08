@@ -166,3 +166,20 @@ describe('perfil por conta', () => {
     expect(kv.getItem(PROGRESS_KEY)).toBe('{"xp":10}');
   });
 });
+
+describe('sessões em várias abas', () => {
+  it('token vencido desta aba não apaga o login lembrado; sair desta aba não apaga o lembrado', async () => {
+    const { local, session, store, tick } = setup();
+    await reg(store, { remember: false });          // aba com sessão curta
+    tick(SHORT_MS - 1000);
+    await store.login('biel', 'segredo1', true);    // outra janela entra lembrando
+    session.setItem(SESSION_KEY, JSON.stringify({ id: 'x', token: 'a'.repeat(64) })); // aba com token velho
+    expect(await store.current()).toMatchObject({ nick: 'Biel' });
+    expect(local.getItem(SESSION_KEY)).not.toBeNull();
+    expect(session.getItem(SESSION_KEY)).toBeNull();
+  });
+  it('senha e confirmação iguais em formas Unicode diferentes são aceitas', async () => {
+    const { store } = setup();
+    expect(await reg(store, { password: 'café123', confirm: 'café123' })).toMatchObject({ ok: true });
+  });
+});

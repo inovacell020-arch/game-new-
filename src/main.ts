@@ -19,13 +19,21 @@ import { yawTo } from './core/bots';
 import { reportMatchEnd, type MatchResult } from './progression';
 import { TEAMS, loadTeam, rivalOf, saveTeam, teamById, type TeamId } from './core/team';
 import { accounts } from './account/accounts';
+import { OWNER_KEY } from './account/profileData';
 import { applyPreset, CUSTOM, loadSettings, matchPreset, PRESETS, RANGES, SHADOW_RES, type PresetName, type Settings } from './core/settings';
 
 const $ = (id: string) => document.getElementById(id)!;
 
 // Sem conta logada (sessão vencida ou saiu da conta): volta para o lobby, que pede o login.
 // O endereço vem da casinha do topo, que já aponta para o lobby certo (também na prévia publicada).
-void accounts().current().then((a) => { if (!a) location.replace(($('home') as HTMLAnchorElement).href); }, () => {});
+// Se outra aba trocar de conta, a partida para de dar XP (o progresso guardado agora é de outra pessoa).
+let accountId: string | null = null;
+const ownsData = () => { try { return accountId !== null && localStorage.getItem(OWNER_KEY) === accountId; } catch { return false; } };
+const backToLobby = () => location.replace(($('home') as HTMLAnchorElement).href);
+void accounts().current().then((a) => {
+  accountId = a?.id ?? null;
+  if (!ownsData()) backToLobby(); // sem login, ou dados de outra conta: o lobby resolve
+}, backToLobby);
 const STORAGE_KEY = 'sfbr-graficos-v3'; // v3: Porto ao anoitecer (novos padrões de luz)
 
 function readStorage() { try { return localStorage.getItem(STORAGE_KEY); } catch { return null; } }
@@ -110,7 +118,7 @@ gfx.scene.add(combat.views.root);
 // partidas de verdade, sair no meio delas passa a usar reportLeave (perde XP).
 let trainingSeconds = 0, reported = false;
 function finishTraining() {
-  if (reported || !combat.enabled || (trainingSeconds < 10 && combat.kills === 0)) return;
+  if (reported || !combat.enabled || !ownsData() || (trainingSeconds < 10 && combat.kills === 0)) return;
   reported = true;
   const result: MatchResult = combat.kills > combat.deaths ? 'win' : combat.kills === combat.deaths ? 'draw' : 'loss';
   try {

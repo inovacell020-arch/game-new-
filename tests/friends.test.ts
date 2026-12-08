@@ -87,3 +87,14 @@ describe('amigos (versão local)', () => {
     expect(await as(biel).friends()).toEqual([]);
   });
 });
+
+describe('limite de amigos', () => {
+  it('aceitar não passa do máximo', async () => {
+    const { local, accs: [biel, ana], as } = await world(2);
+    const links = Array.from({ length: MAX_FRIENDS }, (_, i) => ({ a: ana.id, b: `fake${i}`, s: 'friends' }));
+    links.push({ a: biel.id, b: ana.id, s: 'pending' });
+    local.setItem('sfbr-amigos-v1', JSON.stringify({ v: 1, links }));
+    await expect(as(ana).accept(biel.tag)).rejects.toThrow(/cheia/);
+    expect((await as(biel).pending()).outgoing.length).toBe(1);
+  });
+});

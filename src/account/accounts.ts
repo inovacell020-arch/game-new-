@@ -147,7 +147,7 @@ export class AccountStore {
     if (!nick) return fail('nick', `O apelido precisa ter de ${NAME_MIN} a ${NAME_MAX} letras, números, espaço, ponto, _ ou -.`);
     const pw = passwordProblem(i.password);
     if (pw) return fail('password', pw);
-    if (i.password !== i.confirm) return fail('confirm', 'As duas senhas não são iguais.');
+    if (i.password.normalize('NFKC') !== i.confirm.normalize('NFKC')) return fail('confirm', 'As duas senhas não são iguais.');
     const list = this.read();
     if (list.some((a) => a.email === email)) return fail('email', 'Este e-mail já tem conta. Use a aba Entrar.');
     if (list.some((a) => same(a.nick, nick))) return fail('nick', 'Este apelido já está em uso. Escolha outro.');
@@ -195,15 +195,15 @@ export class AccountStore {
     (remember ? this.local : this.session).setItem(SESSION_KEY, value);
   }
 
-  private token(): { id: string; token: string } | null {
-    for (const kv of [this.session, this.local]) {
-      const raw = kv.getItem(SESSION_KEY);
-      if (!raw) continue;
-      try {
-        const o = JSON.parse(raw) as Record<string, unknown>;
-        if (typeof o.id === 'string' && typeof o.token === 'string' && /^[0-9a-f]{64}$/.test(o.token)) return { id: o.id, token: o.token };
-      } catch { /* inválido: ignora */ }
-    }
+  /** Token guardado num dos dois lugares (null se não houver ou estiver estragado). */
+  private tokenIn(kv: KV): { id: string; token: string } | null {
+    const raw = kv.getItem(SESSION_KEY);
+    if (!raw) return null;
+    try {
+      const o = JSON.parse(raw) as Record<string, unknown>;
+      if (typeof o.id === 'string' && typeof o.token === 'string' && /^[0-9a-f]{64}$/.test(o.token)) return { id: o.id, token: o.token };
+    } catch { /* inválido */ }
+    kv.removeItem(SESSION_KEY);
     return null;
   }
 
@@ -211,18 +211,24 @@ export class AccountStore {
 
   /** Conta logada agora (sessão válida e não vencida), ou null. */
   async current(): Promise<Account | null> {
-    const t = this.token();
-    if (!t) return null;
-    const acc = this.read().find((a) => a.id === t.id);
-    const h = await sha256Hex(t.token);
-    const now = this.now();
-    if (!acc || !acc.sessions.some((s) => s.exp > now && sameHex(s.h, h))) { this.clearTokens(); return null; }
-    return pub(acc);
+    // primeiro a sessão desta aba/janela, depois a "lembrada"; um token vencido só apaga o próprio lugar
+    for (const kv of [this.session, this.local]) {
+      const t = this.tokenIn(kv);
+      if (!t) continue;
+      const acc = this.read().find((a) => a.id === t.id);
+      const h = await sha256Hex(t.token);
+      const now = this.now();
+      if (acc && acc.sessions.some((s) => s.exp > now && sameHex(s.h, h))) return pub(acc);
+      kv.removeItem(SESSION_KEY);
+    }
+    return null;
   }
 
+  /** Sai da conta desta aba (a sessão desta janela, ou a lembrada se for ela que está valendo). */
   async logout(): Promise<void> {
-    const t = this.token();
-    this.clearTokens();
+    const kv = this.tokenIn(this.session) ? this.session : this.local;
+    const t = this.tokenIn(kv);
+    kv.removeItem(SESSION_KEY);
     if (!t) return;
     const h = await sha256Hex(t.token);
     const list = this.read();

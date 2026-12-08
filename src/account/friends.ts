@@ -22,6 +22,7 @@ export interface FriendsApi {
   search(q: string): Promise<PlayerCard[]>;
   pending(): Promise<{ incoming: PlayerCard[]; outgoing: PlayerCard[] }>;
   sendRequest(id: string): Promise<SendResult>;
+  /** rejeita (com mensagem em português) se a lista de um dos dois estiver cheia */
   accept(id: string): Promise<void>;
   /** recusa o pedido recebido (ou cancela o enviado) */
   decline(id: string): Promise<void>;
@@ -49,6 +50,7 @@ function parseLinks(raw: string | null): Link[] {
 }
 
 const fold = (s: string) => s.toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{M}/gu, '');
+const friendCount = (links: Link[], x: string) => links.filter((l) => l.s === 'friends' && (l.a === x || l.b === x)).length;
 const between = (l: Link, x: string, y: string) => (l.a === x && l.b === y) || (l.a === y && l.b === x);
 
 export class LocalFriends implements FriendsApi {
@@ -132,7 +134,7 @@ export class LocalFriends implements FriendsApi {
     const link = links.find((l) => between(l, me.id, other.id));
     if (link?.s === 'friends') return { ok: false, reason: `Você e ${other.nick} já são amigos.` };
     if (link?.a === me.id) return { ok: false, reason: `Pedido já enviado para ${other.nick}. Aguarde a resposta.` };
-    const count = (x: string) => links.filter((l) => l.s === 'friends' && (l.a === x || l.b === x)).length;
+    const count = (x: string) => friendCount(links, x);
     if (count(me.id) >= MAX_FRIENDS) return { ok: false, reason: `Sua lista já tem ${MAX_FRIENDS} amigos.` };
     if (count(other.id) >= MAX_FRIENDS) return { ok: false, reason: `A lista de ${other.nick} está cheia.` };
     // a outra pessoa já tinha pedido: os dois querem, então viram amigos
@@ -149,6 +151,8 @@ export class LocalFriends implements FriendsApi {
     const links = this.links();
     const link = links.find((l) => l.s === 'pending' && l.a === other.id && l.b === me.id);
     if (!link) return;
+    // lista cheia de um dos dois: o pedido fica pendente (a tela já avisa pelo limite ao enviar)
+    if (friendCount(links, me.id) >= MAX_FRIENDS || friendCount(links, other.id) >= MAX_FRIENDS) throw new Error(`Lista de amigos cheia (máximo ${MAX_FRIENDS}).`);
     link.s = 'friends';
     this.save(links);
   }
