@@ -18,9 +18,14 @@ import { Combat, PLAYER_RESPAWN } from './game/combat';
 import { yawTo } from './core/bots';
 import { reportMatchEnd, type MatchResult } from './progression';
 import { TEAMS, loadTeam, rivalOf, saveTeam, teamById, type TeamId } from './core/team';
+import { accounts } from './account/accounts';
 import { applyPreset, CUSTOM, loadSettings, matchPreset, PRESETS, RANGES, SHADOW_RES, type PresetName, type Settings } from './core/settings';
 
 const $ = (id: string) => document.getElementById(id)!;
+
+// Sem conta logada (sessão vencida ou saiu da conta): volta para o lobby, que pede o login.
+// O endereço vem da casinha do topo, que já aponta para o lobby certo (também na prévia publicada).
+void accounts().current().then((a) => { if (!a) location.replace(($('home') as HTMLAnchorElement).href); }, () => {});
 const STORAGE_KEY = 'sfbr-graficos-v3'; // v3: Porto ao anoitecer (novos padrões de luz)
 
 function readStorage() { try { return localStorage.getItem(STORAGE_KEY); } catch { return null; } }

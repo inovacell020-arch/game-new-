@@ -15,6 +15,7 @@ import { CharacterPreview } from './preview';
 import { cleanName, loadProfile, NAME_MAX, PROFILE_KEY, saveProfile, type Profile } from './profile';
 import { changeRoomMap, createRoom, filterRooms, joinRoom, leaveAll, quickMatch, ROOM_NAME_MAX, setReady, type RoomFilter } from './rooms';
 import { mapThumbSvg } from './thumbs';
+import type { Account, Result } from '../account/accounts';
 import { LobbyMusic } from './music';
 import { CR_RULES, CURRENCY, RARITY, RENT_DAYS, SELL_RATE, SKINS, crForMatch, weaponPrice, type Skin } from './shop';
 
@@ -27,6 +28,13 @@ const SIDE_PANELS: readonly Panel[] = ['characters', 'armory'];
 
 function read(key: string): string | null { try { return localStorage.getItem(key); } catch { return null; } }
 function write(key: string, v: string): void { try { localStorage.setItem(key, v); } catch { /* modo privado: segue sem salvar */ } }
+
+/** Conta que entrou no lobby (tela de login em src/account). */
+export interface LobbySession {
+  account: Account;
+  rename(nick: string): Result;
+  logout(): Promise<void>;
+}
 
 export class Lobby {
   private profile: Profile = loadProfile(read(PROFILE_KEY));
@@ -60,7 +68,7 @@ export class Lobby {
     layer: h('div', { class: 'layer', hidden: true }),
   };
 
-  constructor(root: HTMLElement) {
+  constructor(root: HTMLElement, private readonly session: LobbySession) {
     root.classList.add('lobby');
     this.music = new LobbyMusic(this.profile.music);
     if (this.profile.music > 0) this.lastMusic = this.profile.music;
@@ -863,7 +871,10 @@ export class Lobby {
     name.addEventListener('change', () => {
       const n = cleanName(name.value);
       if (!n) { toast('Apelido precisa ter de 3 a 16 letras ou números.', 'warn'); name.value = this.profile.name; return; }
-      this.profile.name = n; this.saveProfile(); this.renderTop();
+      if (n === this.profile.name) { name.value = n; return; }
+      const r = this.session.rename(n); // o apelido é da conta: não pode repetir o de outra
+      if (!r.ok) { toast(r.message, 'warn'); name.value = this.profile.name; return; }
+      this.profile.name = r.account.nick; name.value = r.account.nick; this.saveProfile(); this.renderTop();
     });
     const quality = h('div', { class: 'seg' }, ...(Object.keys(PRESETS) as PresetName[]).map((p) =>
       h('button', { class: s.preset === p ? 'on' : '', 'data-focus': `preset-${p}`, 'aria-pressed': String(s.preset === p), onclick: () => {
@@ -877,7 +888,16 @@ export class Lobby {
     const sens = slider(toScale(s.sensitivity), 1, 10, 0.1, (v) => v.toFixed(1), (v) => { s.sensitivity = fromScale(v); changed(); });
     const cine = h('input', { type: 'checkbox', checked: s.cinematic });
     cine.addEventListener('change', () => { s.cinematic = cine.checked; this.saveSettings(); });
+    const out = h('button', { class: 'btn ghost small', onclick: () => {
+      out.disabled = true;
+      this.session.logout().catch(() => { out.disabled = false; toast('Não deu para sair agora. Tente de novo.', 'warn'); });
+    } }, 'SAIR DA CONTA');
     return this.panelShell('Configurações', [h('div', { class: 'form' },
+      h('div', { class: 'label' }, 'Conta', h('div', { class: 'acct' }, h('b', {}, this.profile.name),
+        h('small', {}, `ID ${this.session.account.tag} · ${this.session.account.email}`),
+        h('button', { class: 'link', title: 'Copiar ID para passar aos amigos', onclick: () => {
+          navigator.clipboard?.writeText(this.session.account.tag).then(() => toast('ID copiado.'), () => toast(`Seu ID: ${this.session.account.tag}`));
+        } }, 'Copiar meu ID'), out)),
       h('label', {}, 'Apelido', name),
       this.roomId !== null ? h('p', { class: 'muted' }, 'Saia da sala para trocar o apelido.') : null,
       h('div', { class: 'label' }, 'Qualidade gráfica', quality),

@@ -396,3 +396,27 @@ button.coins:hover { border-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { .p-brasa::after { animation: none; } }
 .skin-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
 .skin-foot .tag { color: var(--muted); }
+
+/* ---- conta: entrar / criar conta (antes do lobby) */
+.auth { position: fixed; inset: 0; display: grid; place-items: center; padding: 20px; overflow: auto; }
+.auth > .bg, .auth > .vignette { position: fixed; }
+.auth-card { position: relative; width: min(420px, 94vw); max-height: none; user-select: text; }
+.auth-brand { justify-content: center; font-size: 28px; margin: 4px 0 16px; }
+.auth-tabs button { flex: 1; font-size: 15px; letter-spacing: .1em; text-transform: uppercase; }
+.auth-form { display: grid; gap: 12px; padding-top: 10px; }
+.auth-field { display: grid; gap: 5px; position: relative; }
+.auth-field label { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.auth-field input { width: 100%; padding: 10px 12px; background: rgba(255,255,255,.06); border: 1px solid var(--line); outline: none; }
+.auth-field.has-eye input { padding-right: 76px; }
+.auth-field input:focus { border-color: var(--accent); }
+.auth-field input[aria-invalid="true"] { border-color: var(--bad); }
+.auth-eye { position: absolute; right: 4px; top: 24px; padding: 6px 10px; font-size: 12px; background: none; border: 0; color: var(--muted); }
+.auth-eye:hover { color: var(--ink); }
+.auth-err { min-height: 0; color: var(--bad); font-size: 13px; }
+.auth-err:empty { display: none; }
+.auth-go { margin-top: 4px; font-size: 16px; padding: 13px; }
+.auth-switch { margin: 0; text-align: center; font-size: 13px; }
+.link { background: none; border: 0; padding: 0; color: var(--accent); font-weight: 700; text-decoration: underline; }
+.auth-note { margin: 16px 0 0; font-size: 12px; line-height: 1.45; border-top: 1px solid var(--line); padding-top: 12px; }
+.acct { display: grid; justify-items: start; gap: 6px; padding: 10px 12px; background: rgba(255,255,255,.04); border-left: 3px solid var(--accent); text-transform: none; letter-spacing: 0; }
+.acct small { color: var(--muted); font-size: 12px; }
