@@ -224,7 +224,7 @@ test('menu: Jogar, Controles, Configurações e Escolher time', async ({ page })
   await page.goto('/?bots=0');
   await expect(page.locator('#play')).toBeEnabled({ timeout: 60_000 });
   const names = await page.locator('.menu-list button').allInnerTexts();
-  expect(names.map((n) => n.replace(/^\d\s*/, '').trim().split('\n')[0])).toEqual(['Jogar', 'Controles', 'Configurações', 'Escolher time']);
+  expect(names.map((n) => n.replace(/\s*(Falcões|Serpentes)$/, '').trim())).toEqual(['Jogar', 'Controles', 'Configurações', 'Escolher time']);
   await expect(page.locator('#gui')).toBeHidden();
   await page.getByRole('button', { name: /Controles/ }).click();
   await expect(page.locator('#panel-controls')).toBeVisible();
