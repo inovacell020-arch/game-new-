@@ -10,11 +10,14 @@ const TOKEN_KEY = 'sfbr-net-sessao';
 function readToken(): string | undefined { try { return sessionStorage.getItem(TOKEN_KEY) ?? undefined; } catch { return undefined; } }
 function writeToken(t: string) { try { sessionStorage.setItem(TOKEN_KEY, t); } catch { /* sem armazenamento: perde a vaga ao trocar de página */ } }
 
-/** O servidor do jogo está do outro lado? (pergunta rápida, desiste em 1,5 s) */
+/**
+ * O servidor do jogo está do outro lado? Desiste em 6 s: a página do jogo monta o mapa
+ * travando a tela por alguns segundos, e um prazo curto daria "sem servidor" por engano.
+ */
 export async function serverAvailable(): Promise<boolean> {
   if (location.protocol !== 'http:' && location.protocol !== 'https:') return false;
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 1500);
+  const timer = setTimeout(() => ctl.abort(), 6000);
   try {
     const r = await fetch('/api/info', { signal: ctl.signal, cache: 'no-store' });
     if (!r.ok) return false;
