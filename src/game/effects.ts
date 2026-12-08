@@ -39,6 +39,8 @@ export class Effects {
   readonly smoke = new Particles(220, false, 0.0);
   /** bola de fogo (aditiva, cresce rápido) */
   readonly fire = new Particles(120, true, 0.0);
+  /** nuvem da granada de fumaça (piscina própria: dura 15 s e não pode roubar a da explosão) */
+  readonly cloud = new Particles(160, false, 0.0);
   /** luz forte da explosão (uma só, reaproveitada) */
   /**
    * A ÚNICA luz pontual do mundo, dividida entre clarão do tiro e explosão.
@@ -83,13 +85,13 @@ export class Effects {
     const sMat = new THREE.MeshStandardMaterial({ map: scorchTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, roughness: 1 });
     this.scorches = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), sMat, MAX_SCORCH);
     this.scorches.count = 0; this.scorches.frustumCulled = false; this.scorches.receiveShadow = true;
-    this.root.add(this.fxLight, this.smoke.points, this.fire.points, this.sparks.points, this.dust.points, this.shells.mesh, this.debris.mesh, this.shards.mesh, this.decals, this.scorches);
+    this.root.add(this.fxLight, this.cloud.points, this.smoke.points, this.fire.points, this.sparks.points, this.dust.points, this.shells.mesh, this.debris.mesh, this.shards.mesh, this.decals, this.scorches);
   }
 
   get decalCount() { return this.decals.count; }
 
   setViewport(h: number, fov: number) {
-    for (const p of [this.sparks, this.dust, this.smoke, this.fire]) p.setViewportHeight(h, fov);
+    for (const p of [this.sparks, this.dust, this.smoke, this.fire, this.cloud]) p.setViewportHeight(h, fov);
   }
 
   /** mancha de queimado no chão (piscina própria, textura própria) */
@@ -181,6 +183,28 @@ export class Effects {
     this.flash(this.v.set(c.x, c.y + 1.2, c.z), 60, 0.45, 16, 0xffa040);
   }
 
+  /** granada de fumaça: nuvem cinza que se abre em volta e fica no ar */
+  smokeCloud(c: THREE.Vector3, radius: number, seconds: number) {
+    const n = 48;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + rnd(-0.3, 0.3), out = rnd(0.6, 1) * radius * 1.1;
+      this.cloud.spawn({
+        pos: new THREE.Vector3(c.x, c.y + 0.2, c.z),
+        vel: new THREE.Vector3(Math.cos(a) * out, rnd(0.4, 1.2) + (i % 3) * 0.9, Math.sin(a) * out),
+        color: i % 3 ? 0x9a9b97 : 0x7f817e, size: rnd(1.4, 2.2), life: seconds * rnd(0.85, 1.05),
+        gravity: -0.03, drag: 1.4, grow: rnd(0.12, 0.22), alpha: rnd(0.75, 0.95),
+      });
+    }
+    for (let i = 0; i < 10; i++) this.dust.spawn({ pos: c, vel: new THREE.Vector3(rnd(-1, 1), rnd(1, 3), rnd(-1, 1)), color: C(0xd6d4cc), size: rnd(0.2, 0.4), life: 1.2, gravity: -0.2, drag: 2, grow: 1, alpha: 0.6 });
+  }
+
+  /** granada de luz: clarão branco forte e faíscas */
+  flashBurst(c: THREE.Vector3) {
+    for (let i = 0; i < 24; i++) this.sparks.spawn({ pos: c, vel: new THREE.Vector3(rnd(-6, 6), rnd(1, 7), rnd(-6, 6)), color: C(0xfff6e0), size: rnd(0.03, 0.06), life: rnd(0.2, 0.5), gravity: 8 });
+    for (let i = 0; i < 6; i++) this.dust.spawn({ pos: c, vel: new THREE.Vector3(rnd(-0.6, 0.6), rnd(0.3, 1), rnd(-0.6, 0.6)), color: C(0xbdbab2), size: rnd(0.3, 0.6), life: rnd(1.5, 2.5), gravity: -0.1, drag: 2, grow: 0.8, alpha: 0.4 });
+    this.flash(this.v.set(c.x, c.y + 0.4, c.z), 90, 0.18, 22, 0xf4f6ff);
+  }
+
   /** acende a luz de efeito (a mais forte ganha se duas coincidirem) */
   flash(pos: THREE.Vector3, intensity: number, life: number, distance: number, color: number) {
     const current = this.fxPeak * (this.fxLife / this.fxMax) ** 2;
@@ -212,7 +236,7 @@ export class Effects {
   update(dt: number) {
     this.fxLife = Math.max(0, this.fxLife - dt);
     this.fxLight.intensity = this.fxPeak * (this.fxLife / this.fxMax) ** 2;
-    this.sparks.update(dt); this.dust.update(dt); this.smoke.update(dt); this.fire.update(dt);
+    this.sparks.update(dt); this.dust.update(dt); this.smoke.update(dt); this.fire.update(dt); this.cloud.update(dt);
     this.shells.update(dt); this.debris.update(dt); this.shards.update(dt);
   }
 }

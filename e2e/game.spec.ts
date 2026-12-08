@@ -10,6 +10,11 @@ type Game = {
   keys: Set<string>;
 };
 
+/** equipamento do Armazém (o jogo lê ao abrir) */
+async function equip(page: Page, l: { primary: string; secondary: string; grenades: string[] }) {
+  await page.addInitScript((v) => localStorage.setItem('sfbr-equipamento-v1', v), JSON.stringify(l));
+}
+
 async function start(page: Page, url = '/?bots=0') {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -83,20 +88,54 @@ test('atirar gasta munição, deixa marcas limitadas e não vaza memória', asyn
   expect(after.programs).toBe(before.programs);
 });
 
-test('troca de arma com 1/2/3 e Q', async ({ page }) => {
+test('começa com o equipamento do Armazém e troca com 1/2/3 e Q', async ({ page }) => {
+  await equip(page, { primary: 'smg-k5', secondary: 'pistol-d50', grenades: ['gren-smoke', 'gren-flash'] });
   const errors = await start(page);
   const cur = () => game(page, (g) => (g.weapon as unknown as { current: string }).current);
+  expect(await cur()).toBe('smg-k5');
+  await expect(page.locator('#weapon-name')).toHaveText('Sub K-5');
   await page.keyboard.press('Digit2');
-  await expect.poll(cur, { timeout: 15_000 }).toBe('shotgun');
-  await expect(page.locator('#weapon-name')).toHaveText('Escopeta C-12');
+  await expect.poll(cur, { timeout: 15_000 }).toBe('pistol-d50');
   await page.keyboard.press('Digit3');
-  await expect.poll(cur, { timeout: 15_000 }).toBe('pistol');
+  await expect.poll(cur, { timeout: 15_000 }).toBe('gren-smoke');
+  await page.keyboard.press('Digit3'); // de novo: outro tipo de granada
+  await expect.poll(cur, { timeout: 15_000 }).toBe('gren-flash');
   await page.keyboard.press('KeyQ');
-  await expect.poll(cur, { timeout: 15_000 }).toBe('shotgun');
+  await expect.poll(cur, { timeout: 15_000 }).toBe('gren-smoke');
+  await page.keyboard.press('Digit1');
+  await expect.poll(cur, { timeout: 15_000 }).toBe('smg-k5');
+  expect(errors).toEqual([]);
+});
+
+test('granada: segura e solta lança, estoura e acaba; volta para a arma', async ({ page }) => {
+  await equip(page, { primary: 'rifle', secondary: 'pistol', grenades: ['gren-frag'] });
+  const errors = await start(page);
+  await page.evaluate('window.__sfbr.setLook(0, -0.2)');
+  await page.keyboard.press('Digit3');
+  await expect.poll(() => game(page, (g) => (g.weapon as unknown as { current: string }).current), { timeout: 15_000 }).toBe('gren-frag');
+  await page.waitForTimeout(800);
+  await page.mouse.down(); await page.waitForTimeout(400); await page.mouse.up();
+  await expect.poll(() => page.evaluate('window.__sfbr.grenadeSim.live.length'), { timeout: 15_000 }).toBe(1);
+  // estourou (pavio de 2,5 s) e a mão voltou para o fuzil
+  await expect.poll(() => page.evaluate('window.__sfbr.grenadeSim.live.length'), { timeout: 30_000 }).toBe(0);
+  await expect.poll(() => game(page, (g) => (g.weapon as unknown as { current: string }).current), { timeout: 15_000 }).toBe('rifle');
+  expect(await page.evaluate('window.__sfbr.weapon.grenades.length')).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('precisão: botão direito abre a luneta e aproxima', async ({ page }) => {
+  await equip(page, { primary: 'sniper-p338', secondary: 'pistol', grenades: [] });
+  const errors = await start(page);
+  await page.mouse.down({ button: 'right' });
+  await expect(page.locator('body')).toHaveClass(/scoped/, { timeout: 15_000 });
+  await expect.poll(() => page.evaluate('window.__sfbr.gfx.camera.fov') as Promise<number>, { timeout: 15_000 }).toBeLessThan(30);
+  await page.mouse.up({ button: 'right' });
+  await expect(page.locator('body')).not.toHaveClass(/scoped/, { timeout: 15_000 });
   expect(errors).toEqual([]);
 });
 
 test('tiro de escopeta quebra a caixa mais próxima', async ({ page }) => {
+  await equip(page, { primary: 'shotgun', secondary: 'pistol', grenades: [] });
   const errors = await start(page);
   // mira na caixa mais próxima e troca para a escopeta
   const before = await page.evaluate(`(() => {
@@ -107,7 +146,6 @@ test('tiro de escopeta quebra a caixa mais próxima', async ({ page }) => {
     window.__target = best;
     const t = best.getCenter(c.clone());
     g.setLook(Math.atan2(-(t.x - c.x), -(t.z - c.z)), Math.atan2(t.y - c.y, Math.hypot(t.x - c.x, t.z - c.z)));
-    g.weapon.selectSlot(2);
     return g.level.colliders.length;
   })()`) as number;
   await expect.poll(() => game(page, (g) => (g.weapon as unknown as { current: string }).current), { timeout: 15_000 }).toBe('shotgun');

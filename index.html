@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Strike Force BR</title>
-  <meta name="claude:search" content="Strike Force BR é um FPS tático em 3D para navegador. O jogador anda por um pátio portuário com contêineres e um armazém ao entardecer, atira com fuzil, escopeta ou pistola, quebra caixas, barris e vidros, e ajusta a qualidade gráfica num painel. Lembra jogos de tiro em primeira pessoa online.">
+  <meta name="claude:search" content="Strike Force BR é um FPS tático em 3D para navegador. O jogador anda por um pátio portuário com contêineres e um armazém ao entardecer, escolhe no Armazém entre fuzis, submetralhadoras, escopetas, armas de precisão com luneta, metralhadora, pistolas e granadas de fragmentação, luz e fumaça, quebra caixas, barris e vidros, e ajusta a qualidade gráfica num painel. Lembra jogos de tiro em primeira pessoa online.">
   <link rel="icon" href="data:,">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&display=swap" rel="stylesheet">
@@ -14,6 +14,9 @@
   <div id="app"></div>
 
   <div id="blast" aria-hidden="true"></div>
+  <div id="smoke-veil" aria-hidden="true"></div>
+  <div id="scope" aria-hidden="true"><i></i></div>
+  <div id="flashbang" aria-hidden="true"></div>
   <div id="cine" aria-hidden="true"><div id="tint"></div><div id="vig"></div><div id="grain"></div></div>
   <div id="hurt" aria-hidden="true"></div>
   <!-- casinha: sempre visível no topo, volta ao lobby (com o mouse preso, Esc solta e aí é só clicar) -->
@@ -56,8 +59,8 @@
       <ul class="keys">
         <li><kbd>W A S D</kbd> andar</li><li><kbd>Shift</kbd> correr</li>
         <li><kbd>Espaço</kbd> pular</li><li><kbd>C</kbd> agachar</li>
-        <li><kbd>Mouse</kbd> mirar e atirar</li><li><kbd>R</kbd> recarregar</li>
-        <li><kbd>1 2 3</kbd> trocar arma</li><li><kbd>Q</kbd> arma anterior</li>
+        <li><kbd>Mouse</kbd> atirar</li><li><kbd>Botão direito</kbd> mirar / luneta</li><li><kbd>R</kbd> recarregar</li>
+        <li><kbd>1 2</kbd> armas</li><li><kbd>3 4</kbd> granadas</li><li><kbd>Q</kbd> arma anterior</li>
         <li><kbd>Esc</kbd> pausar</li><li><kbd>G</kbd> painel gráfico</li>
       </ul>
     </div>

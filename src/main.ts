@@ -6,6 +6,10 @@ import { addSigns } from './world/signs';
 import { PhysicsWorld } from './core/physics';
 import { PLAYER } from './core/player';
 import { Arsenal } from './game/arsenal';
+import { loadLoadout } from './core/loadout';
+import { GrenadeSim, type LiveGrenade } from './core/grenades';
+import { SMOKE_TIME } from './core/weapons';
+import { buildGun, type GunModel } from './game/gunModels';
 import { Effects } from './game/effects';
 import { Sfx } from './game/audio';
 import { Destructibles } from './world/destructibles';
@@ -103,18 +107,24 @@ function finishTraining() {
   if (reported || !combat.enabled || (trainingSeconds < 10 && combat.kills === 0)) return;
   reported = true;
   const result: MatchResult = combat.kills > combat.deaths ? 'win' : combat.kills === combat.deaths ? 'draw' : 'loss';
-  try { reportMatchEnd({ result, secondsPlayed: Math.round(trainingSeconds), kills: combat.kills }); } catch { /* sem armazenamento: só volta */ }
+  try {
+    reportMatchEnd({ result, secondsPlayed: Math.round(trainingSeconds), kills: combat.kills, headshots, shotsFired: weapon.shotsFired, shotsHit });
+  } catch { /* sem armazenamento: só volta */ }
 }
 $('home').addEventListener('click', finishTraining);
 
 // ?bots=0 desliga os bots (usado nos testes automáticos de outras partes do jogo)
 combat.enabled = new URLSearchParams(location.search).get('bots') !== '0';
+// armas escolhidas no Armazém do lobby
 const weapon = new Arsenal({
   camera: gfx.camera, viewCamera: gfx.viewCamera, physics, effects, sfx, destructibles,
   surfaces: level.surfaces, noDecal: level.approxColliders, targets: combat.targets,
-});
-let hitTimer = 0;
+}, loadLoadout());
+let hitTimer = 0, headshots = 0, shotsHit = 0, lastHitShot = -1;
 weapon.onHit = (zone, killed) => {
+  // precisão: conta tiros que acertaram (vários bagos da escopeta = um tiro)
+  if (weapon.shotsFired !== lastHitShot) { lastHitShot = weapon.shotsFired; shotsHit++; }
+  if (killed && zone === 'head') headshots++;
   const hm = $('hitmarker');
   hm.className = killed ? 'kill' : zone === 'head' ? 'head' : '';
   hm.animate([{ opacity: 1 }, { opacity: 0 }], { duration: killed ? 450 : 220, easing: 'ease-out' });
@@ -122,6 +132,70 @@ weapon.onHit = (zone, killed) => {
   if (performance.now() - hitTimer > 40 || killed) sfx.hitMarker(killed, zone === 'head');
   hitTimer = performance.now();
 };
+// ---------- Granadas: voo, quique e estouro
+const grenadeSim = new GrenadeSim(level.colliders, level.bounds);
+const thrown = new Map<number, GunModel>();
+const spareModels = new Map<string, GunModel[]>();
+const flashEl = $('flashbang'), veil = $('smoke-veil');
+weapon.onThrow = (g, from, dir, soft) => {
+  const vel = dir.clone().multiplyScalar(soft ? 6 : 15).add(new THREE.Vector3(0, soft ? 1 : 2.6, 0)).addScaledVector(physics.player.velocity, 0.7);
+  const live = grenadeSim.throw(g, from, vel);
+  const m = spareModels.get(g.id)?.pop() ?? buildGun(g.id);
+  m.group.position.copy(live.pos);
+  m.group.visible = true;
+  gfx.scene.add(m.group);
+  thrown.set(live.id, m);
+};
+const toEye = new THREE.Vector3(), camFwd = new THREE.Vector3();
+function detonate(g: LiveGrenade) {
+  const m = thrown.get(g.id)!;
+  thrown.delete(g.id);
+  gfx.scene.remove(m.group);
+  const pool = spareModels.get(g.def.id) ?? [];
+  pool.push(m); spareModels.set(g.def.id, pool);
+  const pos = g.pos, dist = pos.distanceTo(gfx.camera.position);
+  combat.heardShot(pos); // estouro chama a atenção dos bots
+  if (g.def.kind === 'frag') {
+    effects.explosion(pos);
+    sfx.explosion(dist);
+    weapon.recoil.trauma = Math.min(1, weapon.recoil.trauma + Math.max(0, 1.1 - dist / 22));
+    blastFlash.animate([{ opacity: Math.max(0.12, 0.5 - dist / 60) }, { opacity: 0 }], { duration: 160, easing: 'ease-out' });
+    combat.explosion(pos, { damage: g.def.damage, radius: g.def.radius, by: 'sua granada' });
+    // quebra caixas e vidros perto; barril perto explode junto
+    const dir = new THREE.Vector3(), c = new THREE.Vector3();
+    for (const b of [...level.colliders]) {
+      if (!destructibles.has(b)) continue;
+      b.getCenter(c);
+      const d = c.distanceTo(pos);
+      if (d < g.def.radius * 0.75) destructibles.hit(b, dir.copy(c).sub(pos).normalize(), 400 * (1 - d / g.def.radius));
+    }
+  } else if (g.def.kind === 'flash') {
+    effects.flashBurst(pos);
+    // cega quem vê o estouro: olhando para ele, mais tempo; de costas, quase nada
+    let amount = 0;
+    if (combat.playerAlive && dist < g.def.radius) {
+      toEye.copy(pos).sub(gfx.camera.position);
+      const len = toEye.length();
+      const hit = len > 0.05 ? physics.raycast(gfx.camera.position, toEye.divideScalar(len), len) : null;
+      if (!hit || hit.distance >= len - 0.1) {
+        const facing = gfx.camera.getWorldDirection(camFwd).dot(toEye);
+        amount = (1 - dist / g.def.radius) * (facing > 0.4 ? 1 : facing > -0.1 ? 0.55 : 0.15);
+      }
+    }
+    if (amount > 0.04) flashEl.animate([{ opacity: 1 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], { duration: 500 + amount * 4200, easing: 'ease-in' });
+    sfx.flashbang(dist, amount);
+    combat.flashbang(pos, g.def.radius);
+  } else {
+    effects.smokeCloud(pos, g.def.radius, SMOKE_TIME);
+    combat.addSmoke(pos, g.def.radius, SMOKE_TIME);
+    sfx.smokePop(dist);
+  }
+}
+const grenadeEvents = {
+  bounce: (g: LiveGrenade, speed: number) => sfx.clink(g.pos.distanceTo(gfx.camera.position), speed),
+  detonate,
+};
+
 gfx.setShadowRes(settings.shadowRes);
 gfx.updateSun();
 const showSize = () => {
@@ -180,7 +254,7 @@ function setPlaying(on: boolean) {
   menu.hidden = on;
   if (on && !greeted) { greeted = true; notice('Treino · Porto ao anoitecer', '2 bots estão caçando você'); }
   document.body.classList.toggle('playing', on);
-  if (!on) { keys.clear(); weapon.setTrigger(false); }
+  if (!on) { keys.clear(); weapon.setTrigger(false); weapon.setAim(false); }
 }
 let unlockedAt = -Infinity;
 function enterDragMode() {
@@ -206,15 +280,19 @@ document.addEventListener('pointerlockchange', () => {
   if (was && !locked) unlockedAt = performance.now();
   setPlaying(locked || dragMode);
 });
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('mousedown', (e) => {
   if (locked && e.button === 0) weapon.setTrigger(true);
+  if ((locked || dragMode) && e.button === 2 && combat.playerAlive) weapon.setAim(true);
   if (dragMode) dragging = true;
 });
-addEventListener('mouseup', (e) => { if (e.button === 0) weapon.setTrigger(false); dragging = false; });
+addEventListener('mouseup', (e) => { if (e.button === 0) weapon.setTrigger(false); if (e.button === 2) weapon.setAim(false); dragging = false; });
 addEventListener('mousemove', (e) => {
   if ((!locked && !dragging) || !combat.playerAlive) return; // morto não gira a câmera
-  yaw -= e.movementX * settings.sensitivity;
-  pitch = THREE.MathUtils.clamp(pitch - e.movementY * settings.sensitivity, -1.5, 1.5);
+  // mirando com aproximação: a mira anda mais devagar na mesma proporção
+  const sens = settings.sensitivity / weapon.zoom;
+  yaw -= e.movementX * sens;
+  pitch = THREE.MathUtils.clamp(pitch - e.movementY * sens, -1.5, 1.5);
   look.dx += e.movementX; look.dy += e.movementY;
 });
 addEventListener('keydown', (e) => {
@@ -225,12 +303,12 @@ addEventListener('keydown', (e) => {
   if (['Space', 'KeyC'].includes(e.code)) e.preventDefault();
   if (!combat.playerAlive) return; // morto: sem recarregar nem trocar arma
   if (e.code === 'KeyR') weapon.reload();
-  if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') weapon.selectSlot(Number(e.code.slice(5)));
+  if (['Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(e.code)) weapon.selectSlot(Math.min(3, Number(e.code.slice(5))));
   if (e.code === 'KeyQ') weapon.quickSwitch();
   if (e.code === 'KeyF' && dragMode) weapon.setTrigger(true);
 });
 addEventListener('keyup', (e) => { keys.delete(e.code); if (e.code === 'KeyF') weapon.setTrigger(false); });
-addEventListener('blur', () => { keys.clear(); weapon.setTrigger(false); });
+addEventListener('blur', () => { keys.clear(); weapon.setTrigger(false); weapon.setAim(false); });
 
 // roda do mouse: um "clique" = uma arma (trackpads mandam dezenas de eventos seguidos)
 let lastWheel = 0;
@@ -243,7 +321,8 @@ addEventListener('wheel', (e) => {
 // parte do recuo fica: a mira sobe um pouco a cada tiro (o resto volta pela mola)
 weapon.onShot = (def) => {
   pitch = Math.min(1.5, pitch + def.kickPitch * 0.3);
-  combat.heardShot(physics.player.feet); // tiro faz barulho: os bots vêm conferir
+  // tiro faz barulho: os bots vêm conferir (com supressor, não escutam)
+  if (!def.suppressed) combat.heardShot(physics.player.feet);
 };
 
 // ---------- Visual de cinema
@@ -266,7 +345,7 @@ function applyCinematic() {
 applyCinematic();
 
 // ---------- HUD
-let hudAmmo = -1, hudReserve = -1, hudReload = false, hudWeapon = '', hudCrouch = false;
+let hudAmmo = -1, hudReserve = -1, hudReload = false, hudWeapon = '', hudCrouch = false, hudScoped = false, hudAiming = false, hudVeil = -1;
 
 /** aviso no centro-topo (some sozinho) */
 function notice(kicker: string, title: string) {
@@ -278,7 +357,6 @@ function notice(kicker: string, title: string) {
 let greeted = false;
 let hudHp = -1, hudRespawn = -1;
 function updateHud() {
-  const s = weapon.state;
   const hp = Math.ceil(combat.playerHealth.hp);
   if (hp !== hudHp) {
     hudHp = hp;
@@ -299,19 +377,23 @@ function updateHud() {
   }
   const crouch = physics.player.height < PLAYER.stand - 0.2;
   if (crouch !== hudCrouch) document.body.classList.toggle('crouching', (hudCrouch = crouch));
+  const w = weapon.hud;
   if (weapon.current !== hudWeapon) {
-    hudWeapon = weapon.current; hudAmmo = -1; // a barra depende do tamanho do pente
-    $('weapon-name').textContent = weapon.def.name;
-    for (const el of $('slots').children) el.classList.toggle('on', Number((el as HTMLElement).dataset.slot) === weapon.def.slot);
+    hudWeapon = weapon.current; hudAmmo = -1; hudReserve = -1; // a barra depende do tamanho do pente
+    $('weapon-name').textContent = w.name;
+    for (const el of $('slots').children) el.classList.toggle('on', Number((el as HTMLElement).dataset.slot) === w.slot);
   }
-  if (s.ammo !== hudAmmo) {
-    hudAmmo = s.ammo;
-    $('ammo').textContent = String(s.ammo).padStart(3, '0');
-    $('ammo-fill').style.setProperty('--fill', String(s.ammo / weapon.def.magSize));
-    $('ammo-box').classList.toggle('empty', s.ammo === 0);
+  if (w.ammo !== hudAmmo) {
+    hudAmmo = w.ammo;
+    $('ammo').textContent = String(w.ammo).padStart(3, '0');
+    $('ammo-fill').style.setProperty('--fill', String(w.ammo / w.mag));
+    $('ammo-box').classList.toggle('empty', w.ammo === 0);
   }
-  if (s.reserve !== hudReserve) $('reserve').textContent = String((hudReserve = s.reserve));
-  if (s.reloading !== hudReload) $('reload').hidden = !(hudReload = s.reloading);
+  if (w.reserve !== hudReserve) $('reserve').textContent = String((hudReserve = w.reserve));
+  const scoped = weapon.scoped, aiming = weapon.aimT > 0.5;
+  if (scoped !== hudScoped) document.body.classList.toggle('scoped', (hudScoped = scoped));
+  if (aiming !== hudAiming) document.body.classList.toggle('aiming', (hudAiming = aiming));
+  if (w.reloading !== hudReload) $('reload').hidden = !(hudReload = w.reloading);
 }
 
 // ---------- Loop
@@ -331,6 +413,8 @@ gfx.renderer.setAnimationLoop((now) => {
     forward: k('KeyW') - k('KeyS'), right: k('KeyD') - k('KeyA'),
     // agachar só no C: Ctrl+W fecharia a aba do navegador
     jump: !!k('Space'), crouch: !!k('KeyC'), sprint: !!k('ShiftLeft'), yaw,
+    // arma pesada anda mais devagar; mirando, mais devagar ainda
+    speedMult: (weapon.isGrenade ? 1 : weapon.def.speed) * (1 - weapon.aimT * 0.3),
   });
   physics.update(dt);
 
@@ -350,12 +434,25 @@ gfx.renderer.setAnimationLoop((now) => {
   };
   aim();
   weapon.update(dt, p.speed, look);
+  // aproximação da mira (luneta) muda o campo de visão do mundo
+  const fov = settings.fov / weapon.zoom;
+  if (Math.abs(gfx.camera.fov - fov) > 1e-3) { gfx.camera.fov = fov; gfx.camera.updateProjectionMatrix(); }
   aim();
+  // pausado: granadas no ar também param (ninguém se fere sem poder reagir)
+  if (playing) grenadeSim.update(dt, grenadeEvents);
+  for (const g of grenadeSim.live) {
+    const m = thrown.get(g.id);
+    if (m) { m.group.position.copy(g.pos); m.group.rotation.copy(g.spin); }
+  }
   // menu aberto / pausado: os bots também param (ninguém leva tiro sem poder reagir)
   if (playing) { combat.update(dt, (bot, out) => out.copy(bot.body.feet)); if (combat.enabled) trainingSeconds += rawDt; }
   if (destructibles.update(dt)) gfx.renderer.shadowMap.needsUpdate = true;
   effects.motes(gfx.camera.position, dt, settings.cinematic);
   effects.update(dt);
+  combat.updateSmoke(dt);
+  // dentro da fumaça: a tela fica cinza
+  const v = Math.round(combat.smokeAt(gfx.camera.position) * 20) / 20;
+  if (v !== hudVeil) veil.style.opacity = String((hudVeil = v) * 0.92);
   look = { dx: 0, dy: 0 };
   updateHud();
   // recarga: o mundo desfoca (entra e sai em ~150 ms); no Baixo fica sem, para poupar
@@ -378,4 +475,4 @@ play.disabled = false;
 play.textContent = 'Jogar';
 
 // Gancho para testes automáticos (Playwright) e depuração
-Object.assign(window, { __sfbr: { physics, weapon, destructibles, effects, level, combat, settings, gfx, keys, setLook: (y: number, p: number) => { yaw = y; pitch = p; } } });
+Object.assign(window, { __sfbr: { physics, weapon, grenadeSim, destructibles, effects, level, combat, settings, gfx, keys, setLook: (y: number, p: number) => { yaw = y; pitch = p; } } });

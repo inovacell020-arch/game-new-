@@ -3,12 +3,12 @@ import * as THREE from 'three';
 // Texturas procedurais: nada de arquivo de imagem, tudo gerado no navegador.
 // Isso deixa a demo leve (download pequeno) e 100% original.
 
-function rng(seed: number) {
+export function rng(seed: number) {
   return () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
 }
 
 /** Ruído de valor 2D que se repete (tileable) no período p. */
-function makeNoise(seed: number, p: number) {
+export function makeNoise(seed: number, p: number) {
   const r = rng(seed);
   const g = new Float32Array(p * p).map(() => r());
   const at = (x: number, y: number) => g[(((y % p) + p) % p) * p + (((x % p) + p) % p)];
@@ -22,7 +22,7 @@ function makeNoise(seed: number, p: number) {
 }
 
 /** fbm tileable: soma de oitavas, valores ~0..1 */
-function fbm(seed: number, base: number, octaves: number) {
+export function fbm(seed: number, base: number, octaves: number) {
   const layers = Array.from({ length: octaves }, (_, i) => makeNoise(seed + i * 101, base << i));
   return (x: number, y: number) => {
     let v = 0, amp = 0.5, tot = 0;
@@ -36,7 +36,7 @@ function fbm(seed: number, base: number, octaves: number) {
 
 export interface PBRMaps { map: THREE.Texture; normalMap: THREE.Texture; roughnessMap: THREE.Texture }
 
-interface Spec {
+export interface Spec {
   size: number;
   /** altura 0..1 em (u,v) 0..1 */
   height: (u: number, v: number) => number;
@@ -58,7 +58,7 @@ function toTexture(data: Uint8ClampedArray, size: number, srgb: boolean) {
   return t;
 }
 
-function build(spec: Spec): PBRMaps {
+export function build(spec: Spec): PBRMaps {
   const { size } = spec;
   const h = new Float32Array(size * size);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) h[y * size + x] = spec.height(x / size, y / size);

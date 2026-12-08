@@ -66,6 +66,20 @@ body.cinematic #cine { display: block; }
 #slots span.on { background: var(--accent); color: #111; border-color: var(--accent); opacity: 1; }
 #blast { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(circle, #fff6d8, #ffc070 70%); mix-blend-mode: screen; opacity: 0; }
 
+/* luneta: círculo limpo no meio, resto preto; retículo fino com marcas */
+#scope { position: fixed; inset: 0; pointer-events: none; display: none;
+  background: radial-gradient(circle at center, transparent 0, transparent calc(min(46vh, 46vw) - 2px), rgba(0,0,0,.85) calc(min(46vh, 46vw) - 1px), #000 calc(min(46vh, 46vw) + 6px)); }
+#scope::before, #scope::after { content: ''; position: absolute; left: 50%; top: 50%; background: rgba(0,0,0,.92); }
+#scope::before { width: min(92vh, 92vw); height: 1.5px; transform: translate(-50%, -50%); }
+#scope::after { width: 1.5px; height: min(92vh, 92vw); transform: translate(-50%, -50%); }
+#scope i { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #e1271b; box-shadow: 0 0 4px #e1271b; }
+body.scoped #scope { display: block; }
+body.scoped #crosshair, body.aiming #crosshair { opacity: 0; }
+
+/* granada de luz (tela branca que some devagar) e fumaça (tela cinza por dentro da nuvem) */
+#flashbang { position: fixed; inset: 0; pointer-events: none; background: #fbfbf6; opacity: 0; }
+#smoke-veil { position: fixed; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, #8d8f8b 0%, #7a7c79 70%, #6c6e6b 100%); transition: opacity .2s; }
+
 /* dano: bordas vermelhas com pouca vida, arco apontando de onde veio o tiro */
 #hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, transparent 45%, rgba(150,10,5,.85) 120%); transition: opacity .25s; }
 #dmg { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
