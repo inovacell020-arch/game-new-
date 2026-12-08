@@ -14,7 +14,7 @@
     "test:e2e": "playwright test",
     "check": "npm run typecheck && npm test && npm run build && npm run test:e2e",
     "build:server": "vite build --config vite.server.config.ts",
-    "servidor": "node --disable-warning=ExperimentalWarning dist-server/main.js",
+    "servidor": "node dist-server/main.js",
     "online": "npm run build && npm run build:server && npm run servidor"
   },
   "dependencies": {

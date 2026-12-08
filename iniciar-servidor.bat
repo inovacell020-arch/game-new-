@@ -37,7 +37,7 @@ echo  Se o Windows perguntar sobre o Firewall, marque "Redes privadas" e clique 
 echo  Seu amigo abre no navegador dele o endereco "Amigo na mesma rede" que aparece abaixo.
 echo.
 start "" cmd /c "timeout /t 5 >nul & start http://localhost:8080"
-node --disable-warning=ExperimentalWarning dist-server/main.js
+node dist-server/main.js
 echo.
 echo  O servidor parou.
 pause

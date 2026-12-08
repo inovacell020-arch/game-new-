@@ -96,9 +96,21 @@ export function sqliteAvailable(): boolean {
   try { createRequire(import.meta.url)('node:sqlite'); return true; } catch { return false; }
 }
 
+/** Esconde só o aviso "SQLite is an experimental feature" (o resto dos avisos do Node continua). */
+let quiet = false;
+function quietSqliteWarning(): void {
+  if (quiet) return;
+  quiet = true;
+  const emit = process.emitWarning.bind(process) as (...a: unknown[]) => void;
+  process.emitWarning = ((w: unknown, ...rest: unknown[]) => {
+    if (String(w instanceof Error ? w.message : w).includes('SQLite is an experimental feature')) return;
+    emit(w, ...rest);
+  }) as typeof process.emitWarning;
+}
+
 export function sqliteStore(file: string): AccountsStore {
   mkdirSync(dirname(file), { recursive: true });
-  // (o aviso "SQLite is an experimental feature" do Node é escondido por --disable-warning no iniciar-servidor.bat)
+  quietSqliteWarning();
   const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as { DatabaseSync: new (f: string) => Db };
   const db = new DatabaseSync(file);
   db.exec(`
@@ -143,10 +155,20 @@ export function sqliteStore(file: string): AccountsStore {
   const empty = (db.prepare('SELECT COUNT(*) AS n FROM contas').all()[0] as { n: number }).n === 0;
   if (empty && existsSync(legacy)) {
     const old = readJson(legacy);
-    const ids = new Set(old.accounts.map((r) => r.id));
-    tx(() => { for (const r of old.accounts) putAccount(r); putLinks(old.links.filter((l) => ids.has(l.a) && ids.has(l.b))); });
-    renameSync(legacy, `${legacy}.migrado-para-banco`);
-    console.log(`Contas: ${old.accounts.length} conta(s) do contas.json passaram para o banco de dados.`);
+    // dado repetido (mexido à mão) não pode travar a migração: fica a primeira conta
+    const seen = new Set<string>(), keep: Row[] = [];
+    for (const r of old.accounts) {
+      const keys = [`id:${r.id}`, `tag:${r.tag}`, `email:${r.email}`, `nick:${r.nick.toLocaleLowerCase('pt-BR')}`];
+      if (keys.some((k) => seen.has(k))) { console.warn(`Contas: conta repetida ignorada na migração (${r.nick}).`); continue; }
+      keys.forEach((k) => seen.add(k));
+      keep.push(r);
+    }
+    const ids = new Set(keep.map((r) => r.id));
+    tx(() => { for (const r of keep) putAccount(r); putLinks(old.links.filter((l) => ids.has(l.a) && ids.has(l.b))); });
+    try { renameSync(legacy, `${legacy}.migrado-para-banco`); } catch (e) { console.warn(`Contas: não deu para renomear ${legacy} (${(e as Error).message}); as contas já estão no banco.`); }
+    console.log(`Contas: ${keep.length} conta(s) do contas.json passaram para o banco de dados.`);
+  } else if (!empty && existsSync(legacy)) {
+    console.warn(`Contas: existe ${legacy}, mas o banco já tem contas; esse arquivo foi ignorado.`);
   }
 
   return {

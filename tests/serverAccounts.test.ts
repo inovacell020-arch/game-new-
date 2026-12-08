@@ -92,7 +92,7 @@ describe('contas no servidor', () => {
     expect(found.data.results).toEqual([{ id: anaR.account.tag, nick: 'Ana', level: 12, online: false }]);
     // busca pelo ID exato (que a Ana passou): mostra que ela está online e onde
     const byId = await s.call('GET', `/api/friends/search?q=%23${anaR.account.tag}`, undefined, biel.token);
-    expect(byId.data.results).toEqual([{ id: anaR.account.tag, nick: 'Ana', level: 12, online: true, where: 'match' }]);
+    expect(byId.data.results).toEqual([{ id: anaR.account.tag, nick: 'Ana', level: 12, online: true }]); // onde ela está: só para amigos
     expect((await s.call('POST', '/api/friends/request', { id: `#${anaR.account.tag}` }, biel.token)).data).toEqual({ ok: true });
     expect((await s.call('GET', '/api/friends/pending', undefined, ana)).data.incoming[0].nick).toBe('Biel');
     await s.call('POST', '/api/friends/accept', { id: biel.account.tag }, ana);
@@ -108,5 +108,26 @@ describe('contas no servidor', () => {
     for (let i = 0; i < 21; i++) last = (await s.call('POST', '/api/auth/login', { login: 'x', password: 'y' })).status;
     expect(last).toBe(429);
     await s.close();
+  });
+
+  it('migração ignora conta repetida; erro do banco vira 500 sem derrubar o servidor', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sfbr-'));
+    const old = new AccountsDb(jsonStore(join(dir, 'contas.json')), Date.now, 1000);
+    await old.register({ email: 'a@x.com', nick: 'Alfa', password: 'segredo1', confirm: 'segredo1', remember: true });
+    const legacy = JSON.parse(readFileSync(join(dir, 'contas.json'), 'utf8'));
+    legacy.accounts.push({ ...legacy.accounts[0], id: 'outro', email: 'b@x.com', nick: 'ALFA' }); // mesmo ID público e apelido
+    writeFileSync(join(dir, 'contas.json'), JSON.stringify(legacy));
+    const db = new AccountsDb(sqliteStore(join(dir, 'contas.db')), Date.now, 1000);
+    expect(db.count).toBe(1);
+    db.close(); // banco fechado: qualquer gravação falha
+    const route = accountRoutes(db, () => 'offline');
+    const server = createServer(async (req, res) => { if (!(await route(req, res))) res.writeHead(404).end(); });
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    const port = (server.address() as { port: number }).port;
+    const r = await fetch(`http://127.0.0.1:${port}/api/auth/register`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'c@x.com', nick: 'Novo', password: 'segredo1', confirm: 'segredo1' }) });
+    expect(r.status).toBe(500);
+    expect(db.count).toBe(1); // a conta que não foi gravada não fica só na memória
+    await new Promise((ok) => server.close(ok));
   });
 });

@@ -45,13 +45,18 @@ export class AccountsDb {
 
   private saveAccount(r: Row): void { this.store.saveAccount(r); }
 
+  /** Grava a mudança primeiro e só então muda a memória: se o banco falhar, nada fica só na memória. */
+  private commit(r: Row, change: Partial<Row>): void {
+    this.store.saveAccount({ ...r, ...change });
+    Object.assign(r, change);
+  }
+
   get count() { return this.accounts.length; }
 
   private session(r: Row, remember: boolean): string {
     const token = randomBytes(32).toString('hex');
     const now = this.now();
-    r.sessions = [...r.sessions.filter((s) => s.exp > now), { h: sha(token), exp: now + (remember ? REMEMBER_MS : SHORT_MS) }].slice(-MAX_SESSIONS);
-    this.saveAccount(r);
+    this.commit(r, { sessions: [...r.sessions.filter((s) => s.exp > now), { h: sha(token), exp: now + (remember ? REMEMBER_MS : SHORT_MS) }].slice(-MAX_SESSIONS) });
     return token;
   }
 
@@ -111,23 +116,20 @@ export class AccountsDb {
     const r = this.verify(token);
     if (!r) return;
     const h = sha(token);
-    r.sessions = r.sessions.filter((s) => !sameHex(s.h, h));
-    this.saveAccount(r);
+    this.commit(r, { sessions: r.sessions.filter((s) => !sameHex(s.h, h)) });
   }
 
   rename(r: Row, raw: unknown): Result {
     const nick = cleanName(typeof raw === 'string' ? raw : '');
     if (!nick) return fail('nick', `O apelido precisa ter de ${NAME_MIN} a ${NAME_MAX} letras, números, espaço, ponto, _ ou -.`);
     if (this.accounts.some((a) => a.id !== r.id && same(a.nick, nick))) return fail('nick', 'Este apelido já está em uso. Escolha outro.');
-    r.nick = nick;
-    this.saveAccount(r);
+    this.commit(r, { nick });
     return { ok: true, account: pub(r) };
   }
 
   setLevel(r: Row, level: unknown): void {
     if (typeof level !== 'number' || !Number.isInteger(level) || level < 1 || level > 90 || level === r.level) return;
-    r.level = level;
-    this.saveAccount(r);
+    this.commit(r, { level });
   }
 
   /** Conta pelo ID público (8 dígitos). */
@@ -150,12 +152,14 @@ export class AccountsDb {
       removeItem: () => {},
     };
     const byId = new Map(this.accounts.map((a) => [a.id, a]));
-    const show = new Set<string>();
-    for (const l of this.links) if (l.s === 'friends' && (l.a === r.id || l.b === r.id)) show.add(l.a === r.id ? l.b : l.a);
-    if (revealTag) { const t = this.byTag(revealTag); if (t) show.add(t.id); }
+    const friends = new Set<string>();
+    for (const l of this.links) if (l.s === 'friends' && (l.a === r.id || l.b === r.id)) friends.add(l.a === r.id ? l.b : l.a);
+    const byIdTag = revealTag ? this.byTag(revealTag)?.id : undefined;
     return new LocalFriends({ directory: () => this.accounts.map(pub) }, kv, async () => pub(r), (acc) => {
-      const where = show.has(acc.id) ? presence(acc.id) : 'offline';
-      return { level: byId.get(acc.id)?.level ?? 1, online: where !== 'offline', ...(where !== 'offline' ? { where } : {}) };
+      const level = byId.get(acc.id)?.level ?? 1;
+      // amigo: online e onde. Achado pelo ID exato: só se está online. Outros: nada.
+      if (friends.has(acc.id)) { const where = presence(acc.id); return { level, online: where !== 'offline', ...(where !== 'offline' ? { where } : {}) }; }
+      return { level, online: acc.id === byIdTag && presence(acc.id) !== 'offline' };
     });
   }
 }
@@ -208,6 +212,21 @@ class RateLimit {
 /** Rota para o apiRoutes do server/main.ts. Devolve true quando a requisição era dela. */
 export function accountRoutes(db: AccountsDb, presence: (accountId: string) => Presence, now: () => number = Date.now) {
   const limit = new RateLimit(20, 5 * 60_000, now);
+  // busca: 30 por minuto por conta (ninguém fica varrendo IDs para ver quem está online)
+  const searches = new RateLimit(30, 60_000, now);
+  const handle = route(db, presence, limit, searches);
+  return async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
+    try { return await handle(req, res); } catch (e) {
+      // banco ocupado ou com erro: responde 500 em vez de derrubar o servidor (e as partidas)
+      console.error('Contas: erro tratando', req.method, req.url, e);
+      if (!res.headersSent) send(res, 500, { erro: 'O servidor não conseguiu salvar agora. Tente de novo.' });
+      else res.end();
+      return true;
+    }
+  };
+}
+
+function route(db: AccountsDb, presence: (accountId: string) => Presence, limit: RateLimit, searches: RateLimit) {
   return async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
     const url = new URL(req.url ?? '/', 'http://x');
     const path = url.pathname;
@@ -242,6 +261,7 @@ export function accountRoutes(db: AccountsDb, presence: (accountId: string) => P
     if (method === 'POST' && path === '/api/auth/level') { db.setLevel(me, body.level); return send(res, 200, { ok: true }); }
 
     const q = (url.searchParams.get('q') ?? '').slice(0, 40);
+    if (path === '/api/friends/search' && !searches.take(me.id)) return send(res, 429, { erro: 'Muitas buscas seguidas. Espere um minuto.' });
     const fr = db.friendsOf(me, presence, path === '/api/friends/search' ? cleanTag(q) ?? undefined : undefined);
     const target = typeof body.id === 'string' ? body.id : '';
     try {
