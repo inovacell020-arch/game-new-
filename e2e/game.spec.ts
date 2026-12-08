@@ -182,6 +182,8 @@ test('bots: acertar um bot de perto elimina e ele volta 30 s depois', async ({ p
   await expect.poll(() => page.evaluate('window.__sfbr.combat.kills'), { timeout: 1_000 }).toBeGreaterThanOrEqual(1);
   expect(await page.evaluate('window.__sfbr.combat.bots[0].respawnIn')).toBeGreaterThan(20);
   await expect(page.locator('#kills')).not.toHaveText('0');
+  // locutor: o primeiro abate da partida aparece na tela
+  await expect(page.locator('#callout')).toHaveText(/Primeiro abate|Na cabeça/);
   expect(errors).toEqual([]);
 });
 
@@ -240,6 +242,25 @@ test('menu: Jogar, Controles, Configurações e Escolher time', async ({ page })
   expect(errors).toEqual([]);
 });
 
+test('sons gravados carregam e tocam sem erro (tiro, explosão, de longe)', async ({ page }) => {
+  const errors = await start(page);
+  // todos os grupos de som gravado decodificados no navegador
+  await expect.poll(() => page.evaluate(() => {
+    const s = (window as unknown as { __sfbrSfx: { has(k: string): boolean } }).__sfbrSfx;
+    return ['pistol', 'heavy-pistol', 'smg', 'rifle', 'mg', 'shotgun', 'sniper', 'far-light', 'far-heavy', 'explosion', 'explosion-far'].filter((k) => !s.has(k));
+  }), { timeout: 20_000 }).toEqual([]);
+  await fire(page, 600);
+  await page.evaluate(() => {
+    const w = window as unknown as { __sfbrSfx: { shot(id: string, d?: number, p?: unknown): void; explosion(d: number, p?: unknown): void; whiz(n: number, p?: unknown): void }; __sfbr: { gfx: { camera: { position: { clone(): { x: number } } } } } };
+    const sfx = w.__sfbrSfx, gfx = w.__sfbr.gfx;
+    const far = gfx.camera.position.clone(); far.x += 80;
+    for (const id of ['pistol', 'heavy-pistol', 'smg', 'rifle', 'mg', 'shotgun', 'shotgun-auto', 'sniper', 'suppressed']) { sfx.shot(id); sfx.shot(id, 12, far); sfx.shot(id, 80, far); }
+    sfx.explosion(4, far); sfx.explosion(70, far); sfx.whiz(0.5, far);
+  });
+  await page.waitForTimeout(800);
+  expect(errors).toEqual([]);
+});
+
 for (const map of ['vila-aurora', 'usina-7', 'mercado', 'telhado']) {
   test(`mapa ${map}: abre pelo endereço do lobby, renderiza e não tem erros`, async ({ page }) => {
     const errors = await start(page, `/?mapa=${map}&bots=0`);
@@ -252,3 +273,22 @@ for (const map of ['vila-aurora', 'usina-7', 'mercado', 'telhado']) {
     expect(errors).toEqual([]);
   });
 }
+
+test('mini mapa: aparece no HUD e mostra o bot quando ele atira', async ({ page }) => {
+  const errors = await start(page, '/');
+  await expect(page.locator('#minimap')).toBeVisible();
+  const box = await page.locator('#minimap').boundingBox();
+  expect(box!.width).toBeGreaterThan(100);
+  // o bot atira (mesmo caminho do tiro de verdade): o ponto dele entra no radar
+  await page.evaluate(`(() => {
+    const g = window.__sfbr, b = g.combat.bots[0];
+    g.combat.playerHealth.hp = 1e6;
+    const from = b.body.feet.clone().setY(b.body.feet.y + 1.5);
+    g.combat.botShot(b, from, from.clone().negate().normalize(), false, 0);
+    for (const o of g.combat.bots) o.damage(1000); // ninguém mais atira: o ponto tem que sumir sozinho
+  })()`);
+  expect(await page.evaluate('window.__sfbr.minimap.pings.map((p) => p.key)')).toContain(await page.evaluate('window.__sfbr.combat.bots[0].name'));
+  // depois de ~3 s o ponto some
+  await expect.poll(() => page.evaluate('window.__sfbr.minimap.pings.length'), { timeout: 10_000 }).toBe(0);
+  expect(errors).toEqual([]);
+});

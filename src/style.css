@@ -10,7 +10,10 @@ body.playing #hud { visibility: visible; }
 .frame { position: absolute; top: 18px; min-width: 230px; padding: 8px 14px 10px; background: linear-gradient(90deg, rgba(10,12,13,.55), rgba(10,12,13,.15));
   clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 100%, 0 100%); border-top: 1px solid rgba(255,255,255,.35); text-shadow: 0 1px 3px rgba(0,0,0,.8); }
 .frame.right { right: 18px; text-align: right; clip-path: polygon(0 0, 100% 0, 100% 100%, 14px 100%); background: linear-gradient(270deg, rgba(10,12,13,.55), rgba(10,12,13,.15)); }
-#health-box { left: 18px; top: 66px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; }
+/* mini mapa redondo no canto de cima à esquerda; a vida fica logo abaixo dele */
+#minimap { position: absolute; left: 18px; top: 16px; width: clamp(140px, 13vw, 190px); aspect-ratio: 1; border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.6), 0 4px 14px rgba(0,0,0,.45); }
+#health-box { left: 18px; top: calc(28px + clamp(140px, 13vw, 190px)); display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; }
 .frame .label { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; opacity: .8; }
 .frame .num { font-size: 30px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
 .frame .bar { height: 9px; min-width: 120px; background: rgba(255,255,255,.08); }
@@ -145,3 +148,11 @@ body:has(#menu[hidden]) #home { display: none; }
 @keyframes home-pulse { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(-2px) } }
 @media (prefers-reduced-motion: reduce) { .home-btn svg { animation: none; } }
 .hint:empty { display: none; }
+/* locutor de abates: frase grande no meio-alto da tela */
+#callout { position: fixed; top: 22%; left: 50%; transform: translate(-50%, 0); opacity: 0; pointer-events: none; z-index: 6;
+  font-size: 40px; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; color: #f4efe2;
+  text-shadow: 0 2px 0 rgba(0,0,0,.6), 0 0 18px rgba(0,0,0,.55); }
+#callout[data-level="2"] { color: #ffd76a; font-size: 44px; }
+#callout[data-level="3"] { color: #ffb03b; font-size: 48px; }
+#callout[data-level="4"] { color: #ff7a2e; font-size: 52px; }
+#callout[data-level="5"] { color: #ff4b3a; font-size: 58px; text-shadow: 0 2px 0 rgba(0,0,0,.6), 0 0 24px rgba(255,80,40,.6); }

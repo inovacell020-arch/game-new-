@@ -11,6 +11,7 @@ import { GrenadeSim, type LiveGrenade } from './core/grenades';
 import { GRENADES, SMOKE_TIME, type GrenadeDef } from './core/weapons';
 import { buildGun, type GunModel } from './game/gunModels';
 import { Effects } from './game/effects';
+import { Announcer, KillStreak } from './game/announcer';
 import { Sfx } from './game/audio';
 import { Destructibles } from './world/destructibles';
 import { lampEffects } from './world/lighting';
@@ -18,6 +19,7 @@ import { Combat, PLAYER_RESPAWN } from './game/combat';
 import { yawTo } from './core/bots';
 import { loadProgress, rankInfo, reportLeave, reportMatchEnd, type MatchResult } from './progression';
 import { OnlineGame } from './game/online';
+import { Minimap } from './game/minimap';
 import { NetClient } from './net/client';
 import { readLaunch } from './lobby/launch';
 import { loadProfile, PROFILE_KEY } from './lobby/profile';
@@ -59,6 +61,16 @@ gfx.setFog(level.look.fogColor, level.look.fogDensity);
 level.colliders.push(...(await addSigns(level.root, level.signs)));
 const physics = new PhysicsWorld(level.colliders, level.spawns[0].clone());
 const sfx = new Sfx();
+// parede entre o som e o ouvido: abafa (um raio por som ouvido)
+const earTo = new THREE.Vector3();
+sfx.listen(gfx.camera, (from) => {
+  earTo.copy(from).sub(gfx.camera.position);
+  const len = earTo.length();
+  if (len < 0.5) return false;
+  const hit = physics.raycast(gfx.camera.position, earTo.divideScalar(len), len);
+  return !!hit && hit.distance < len - 0.6;
+});
+Object.assign(window, { __sfbrSfx: sfx }); // testes automáticos
 const effects = new Effects();
 gfx.scene.add(effects.root);
 const destructibles = new Destructibles(level.colliders, level.props);
@@ -73,7 +85,7 @@ destructibles.onBreak = (e) => {
   const dist = e.center.distanceTo(gfx.camera.position);
   if (e.kind === 'explosion') {
     effects.explosion(e.center);
-    sfx.explosion(dist);
+    sfx.explosion(dist, e.center);
     // tremor proporcional à distância e clarão na tela inteira
     weapon.recoil.trauma = Math.min(1, weapon.recoil.trauma + Math.max(0, 1.1 - dist / 22));
     const a = Math.max(0.12, 0.5 - dist / 60);
@@ -82,8 +94,8 @@ destructibles.onBreak = (e) => {
     return;
   }
   effects.burst(e);
-  if (e.kind === 'glass') sfx.impact('glass', dist);
-  else sfx.breakSound(e.kind === 'crate' ? 'wood' : 'barrel', dist);
+  if (e.kind === 'glass') sfx.impact('glass', dist, e.center);
+  else sfx.breakSound(e.kind === 'crate' ? 'wood' : 'barrel', dist, e.center);
 };
 // tilintar da cápsula ao bater no chão (só as que caem perto)
 effects.shells.onBounce = (p) => { if (p.distanceToSquared(gfx.camera.position) < 100) sfx.shell(); };
@@ -120,6 +132,10 @@ const combat = new Combat({
   },
 });
 gfx.scene.add(combat.views.root);
+// ---------- Mini mapa (inimigo aparece quando atira)
+const minimap = new Minimap(level.bounds, level.colliders, level.sites, level.voids);
+$('hud').append(minimap.el);
+combat.onEnemyShot = (key, from) => minimap.ping(key, from.x, from.z);
 // ---------- Voltar ao lobby (casinha do topo)
 // O treino contra bots ainda não tem fim de partida: sair conta como o fim dele e dá
 // XP pelo tempo e pelos abates (vitória se abateu mais do que morreu). Quando houver
@@ -170,11 +186,13 @@ const online = launch && new URLSearchParams(location.search).get('online') === 
     showNade: (id, from, vel) => { const g = GRENADES[id]; if (g) spawnNade(g, from, vel); },
     confirmedHit: (zone, killed, shot) => { countHit(zone, killed, shot); showHitmarker(zone, killed); if (killed) $('kills').textContent = String(combat.kills); },
     notice: (k, t) => notice(k, t),
+    enemyShot: (id, from) => minimap.ping(id, from.x, from.z),
     finished: (end, me, result) => finishOnline(end.board.length, me, result),
   })
   : null;
 if (online) {
   combat.enabled = false; combat.remote = true;
+  minimap.allies = () => online.allies();
   const k = document.querySelector('#menu .kicker');
   if (k) k.textContent = `Online · ${launch!.mode === 'tdm' ? 'Equipe vs Equipe' : 'Todos contra Todos'} · sala ${launch!.roomId}`;
 }
@@ -196,7 +214,11 @@ weapon.onHit = (zone, killed) => {
   countHit(zone, killed);
   showHitmarker(zone, killed);
 };
+// locutor de abates (abate duplo, sequência, tiro na cabeça...)
+const announcer = new Announcer(document.body, (lv) => sfx.sting(lv));
+const streak = new KillStreak();
 function showHitmarker(zone: HitZone, killed: boolean) {
+  if (killed) { const c = streak.kill(performance.now() / 1000, zone === 'head'); if (c) announcer.show(c); }
   const hm = $('hitmarker');
   hm.className = killed ? 'kill' : zone === 'head' ? 'head' : '';
   hm.animate([{ opacity: 1 }, { opacity: 0 }], { duration: killed ? 450 : 220, easing: 'ease-out' });
@@ -234,7 +256,7 @@ function detonate(g: LiveGrenade) {
   combat.heardShot(pos); // estouro chama a atenção dos bots
   if (g.def.kind === 'frag') {
     effects.explosion(pos);
-    sfx.explosion(dist);
+    sfx.explosion(dist, pos);
     weapon.recoil.trauma = Math.min(1, weapon.recoil.trauma + Math.max(0, 1.1 - dist / 22));
     blastFlash.animate([{ opacity: Math.max(0.12, 0.5 - dist / 60) }, { opacity: 0 }], { duration: 160, easing: 'ease-out' });
     combat.explosion(pos, { damage: g.def.damage, radius: g.def.radius, by: 'sua granada' });
@@ -260,16 +282,16 @@ function detonate(g: LiveGrenade) {
       }
     }
     if (amount > 0.04) flashEl.animate([{ opacity: 1 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], { duration: 500 + amount * 4200, easing: 'ease-in' });
-    sfx.flashbang(dist, amount);
+    sfx.flashbang(dist, amount, pos);
     combat.flashbang(pos, g.def.radius);
   } else {
     effects.smokeCloud(pos, g.def.radius, SMOKE_TIME);
     combat.addSmoke(pos, g.def.radius, SMOKE_TIME);
-    sfx.smokePop(dist);
+    sfx.smokePop(dist, pos);
   }
 }
 const grenadeEvents = {
-  bounce: (g: LiveGrenade, speed: number) => sfx.clink(g.pos.distanceTo(gfx.camera.position), speed),
+  bounce: (g: LiveGrenade, speed: number) => sfx.clink(g.pos.distanceTo(gfx.camera.position), speed, g.pos),
   detonate,
 };
 
@@ -499,12 +521,15 @@ const timer = new THREE.Timer();
 timer.connect(document);
 let frames = 0, acc = 0, worst = 0, bob = 0;
 const feet = new THREE.Vector3();
+let wasAlive = true; // morreu (treino ou online): zera a sequência do locutor
 gfx.renderer.setAnimationLoop((now) => {
   timer.update(now);
   const rawDt = timer.getDelta();
   const dt = Math.min(rawDt, 0.1); // física/arma nunca recebem um salto enorme
   const playing = locked || dragMode;
   const alive = combat.playerAlive;
+  if (wasAlive && !alive) streak.died();
+  wasAlive = alive;
   const k = (c: string) => (playing && alive && keys.has(c) ? 1 : 0);
   if (!alive) weapon.setTrigger(false);
   physics.player.setInput({
@@ -557,6 +582,7 @@ gfx.renderer.setAnimationLoop((now) => {
   if (v !== hudVeil) veil.style.opacity = String((hudVeil = v) * 0.92);
   look = { dx: 0, dy: 0 };
   updateHud();
+  if (playing || online) minimap.update(rawDt, feet.x, feet.z, yaw);
   // recarga: o mundo desfoca (entra e sai em ~150 ms); no Baixo fica sem, para poupar
   const blurTarget = weapon.state.reloading && settings.preset !== 'Baixo' ? 1 : 0;
   gfx.reloadBlur += THREE.MathUtils.clamp(blurTarget - gfx.reloadBlur, -dt / 0.15, dt / 0.15);
@@ -582,4 +608,4 @@ if (online) {
 }
 
 // Gancho para testes automáticos (Playwright) e depuração
-Object.assign(window, { __sfbr: { online, physics, weapon, grenadeSim, destructibles, effects, level, combat, settings, gfx, keys, setLook: (y: number, p: number) => { yaw = y; pitch = p; } } });
+Object.assign(window, { __sfbr: { online, minimap, physics, weapon, grenadeSim, destructibles, effects, level, combat, settings, gfx, keys, setLook: (y: number, p: number) => { yaw = y; pitch = p; } } });
