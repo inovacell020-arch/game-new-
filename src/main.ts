@@ -11,6 +11,7 @@ import { GrenadeSim, type LiveGrenade } from './core/grenades';
 import { GRENADES, SMOKE_TIME, type GrenadeDef } from './core/weapons';
 import { buildGun, type GunModel } from './game/gunModels';
 import { Effects } from './game/effects';
+import { Announcer, KillStreak } from './game/announcer';
 import { Sfx } from './game/audio';
 import { Destructibles } from './world/destructibles';
 import { lampEffects } from './world/lighting';
@@ -206,7 +207,11 @@ weapon.onHit = (zone, killed) => {
   countHit(zone, killed);
   showHitmarker(zone, killed);
 };
+// locutor de abates (abate duplo, sequência, tiro na cabeça...)
+const announcer = new Announcer(document.body, (lv) => sfx.sting(lv));
+const streak = new KillStreak();
 function showHitmarker(zone: HitZone, killed: boolean) {
+  if (killed) { const c = streak.kill(performance.now() / 1000, zone === 'head'); if (c) announcer.show(c); }
   const hm = $('hitmarker');
   hm.className = killed ? 'kill' : zone === 'head' ? 'head' : '';
   hm.animate([{ opacity: 1 }, { opacity: 0 }], { duration: killed ? 450 : 220, easing: 'ease-out' });
@@ -509,12 +514,15 @@ const timer = new THREE.Timer();
 timer.connect(document);
 let frames = 0, acc = 0, worst = 0, bob = 0;
 const feet = new THREE.Vector3();
+let wasAlive = true; // morreu (treino ou online): zera a sequência do locutor
 gfx.renderer.setAnimationLoop((now) => {
   timer.update(now);
   const rawDt = timer.getDelta();
   const dt = Math.min(rawDt, 0.1); // física/arma nunca recebem um salto enorme
   const playing = locked || dragMode;
   const alive = combat.playerAlive;
+  if (wasAlive && !alive) streak.died();
+  wasAlive = alive;
   const k = (c: string) => (playing && alive && keys.has(c) ? 1 : 0);
   if (!alive) weapon.setTrigger(false);
   physics.player.setInput({

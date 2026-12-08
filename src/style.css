@@ -145,3 +145,11 @@ body:has(#menu[hidden]) #home { display: none; }
 @keyframes home-pulse { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(-2px) } }
 @media (prefers-reduced-motion: reduce) { .home-btn svg { animation: none; } }
 .hint:empty { display: none; }
+/* locutor de abates: frase grande no meio-alto da tela */
+#callout { position: fixed; top: 22%; left: 50%; transform: translate(-50%, 0); opacity: 0; pointer-events: none; z-index: 6;
+  font-size: 40px; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; color: #f4efe2;
+  text-shadow: 0 2px 0 rgba(0,0,0,.6), 0 0 18px rgba(0,0,0,.55); }
+#callout[data-level="2"] { color: #ffd76a; font-size: 44px; }
+#callout[data-level="3"] { color: #ffb03b; font-size: 48px; }
+#callout[data-level="4"] { color: #ff7a2e; font-size: 52px; }
+#callout[data-level="5"] { color: #ff4b3a; font-size: 58px; text-shadow: 0 2px 0 rgba(0,0,0,.6), 0 0 24px rgba(255,80,40,.6); }
