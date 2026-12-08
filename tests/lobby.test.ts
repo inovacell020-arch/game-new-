@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { MAPS, MODES, createMockRooms, isFull, mapById, roomCount, type Player, type Room } from '../src/lobby/data';
+import { MAPS, MODES, MY_ID, createMockRooms, isFull, mapById, roomCount, type Player, type Room } from '../src/lobby/data';
 import { changeRoomMap, createRoom, filterRooms, joinRoom, leaveAll, quickMatch, setReady } from '../src/lobby/rooms';
 import { DEFAULT_PROFILE, cleanName, loadProfile, saveProfile } from '../src/lobby/profile';
 import { gameUrl, readLaunch } from '../src/lobby/launch';
 
-const me: Player = { name: 'Eu', level: 5, ready: false };
+const me: Player = { id: MY_ID, name: 'Eu', level: 5, ready: false };
+const bot = (id: string, ready = true): Player => ({ id, name: id, level: 1, ready });
 const room = (over: Partial<Room>): Room => ({
   id: 1, name: 'x', mode: 'tdm', mapId: 'porto', maxPlayers: 4, host: 'A',
-  teamA: [{ name: 'A', level: 1, ready: true }], teamB: [], locked: false, playing: false, ping: 50, ...over,
+  teamA: [bot('A')], teamB: [], locked: false, playing: false, ping: 50, ...over,
 });
 
 describe('dados', () => {
@@ -19,7 +20,9 @@ describe('dados', () => {
       expect(map.modes).toContain(r.mode);
       expect(roomCount(r)).toBeGreaterThan(0);
       expect(roomCount(r)).toBeLessThanOrEqual(r.maxPlayers);
-      expect([...r.teamA, ...r.teamB].map((p) => p.name)).toContain(r.host);
+      const ids = [...r.teamA, ...r.teamB].map((p) => p.id);
+      expect(ids).toContain(r.host);
+      expect(new Set(ids).size).toBe(ids.length);
     }
   });
   it('todo modo tem pelo menos um mapa, e o Porto é jogável', () => {
@@ -32,10 +35,10 @@ describe('salas', () => {
   it('entra na equipe com menos gente', () => {
     const res = joinRoom([room({})], 1, me);
     expect(res.ok).toBe(true);
-    if (res.ok) { expect(res.room.teamB.map((p) => p.name)).toEqual(['Eu']); expect(res.room.teamB[0].me).toBe(true); }
+    if (res.ok) expect(res.room.teamB.map((p) => p.id)).toEqual([MY_ID]);
   });
   it('recusa sala cheia, em jogo, inexistente e com senha sem senha', () => {
-    const full = room({ maxPlayers: 2, teamB: [{ name: 'B', level: 1, ready: true }] });
+    const full = room({ maxPlayers: 2, teamB: [bot('B')] });
     expect(isFull(full)).toBe(true);
     expect(joinRoom([full], 1, me).ok).toBe(false);
     expect(joinRoom([room({ playing: true })], 1, me).ok).toBe(false);
@@ -47,14 +50,14 @@ describe('salas', () => {
     const created = createRoom([room({})], { name: 'Minha', mode: 'ffa', mapId: 'porto', maxPlayers: 4, password: '' }, me);
     expect(created.ok).toBe(true);
     if (!created.ok) return;
-    expect(created.room.host).toBe('Eu');
+    expect(created.room.host).toBe(MY_ID);
     expect(created.room.teamB).toEqual([]);
     const joined = joinRoom(created.rooms, 1, me);
     expect(joined.ok).toBe(true);
     if (joined.ok) expect(joined.rooms.some((r) => r.id === created.room.id)).toBe(false);
   });
   it('dono sai: o próximo vira dono', () => {
-    const r = room({ teamB: [{ name: 'B', level: 1, ready: false }] });
+    const r = room({ teamB: [bot('B', false)] });
     expect(leaveAll([r], 'A')[0].host).toBe('B');
   });
   it('criar sala valida nome, modo do mapa e tamanho', () => {
@@ -86,6 +89,15 @@ describe('salas', () => {
     expect(filterRooms(rooms, { mode: 'tdm', hideFull: false, query: '' }).map((r) => r.id)).toEqual([1, 3]);
     expect(filterRooms(rooms, { mode: 'all', hideFull: true, query: 'treino' }).map((r) => r.id)).toEqual([1]);
     expect(filterRooms(rooms, { mode: 'all', hideFull: false, query: '2' }).map((r) => r.id)).toEqual([2, 3]);
+  });
+  it('apelido igual ao de outro jogador não mexe no outro (usa id)', () => {
+    const twin: Player = { ...me, name: 'A' }; // mesmo nome do dono da sala
+    const res = joinRoom([room({})], 1, twin);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const after = leaveAll(res.rooms, MY_ID)[0];
+    expect(after.teamA.map((p) => p.id)).toEqual(['A']);
+    expect(after.host).toBe('A');
   });
   it('pronto muda só o jogador certo', () => {
     const r = setReady([room({})], 1, 'A', false);

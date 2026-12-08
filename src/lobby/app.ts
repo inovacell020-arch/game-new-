@@ -3,7 +3,7 @@
 // Sem servidor ainda: salas e outros jogadores são simulados (marcados no código).
 
 import { applyPreset, loadSettings, matchPreset, PRESETS, RANGES, type PresetName, type Settings } from '../core/settings';
-import { CHARACTERS, MAPS, MODES, characterById, createMockRooms, isFull, mapById, mapsForMode, modeById, roomCount, type GameMap, type ModeId, type Player, type Room } from './data';
+import { CHARACTERS, MAPS, MODES, MY_ID, characterById, findPlayer, createMockRooms, isFull, mapById, mapsForMode, modeById, roomCount, type GameMap, type ModeId, type Player, type Room } from './data';
 import { h, toast, trustedSvg } from './dom';
 import { gameUrl } from './launch';
 import { CharacterPreview } from './preview';
@@ -27,7 +27,8 @@ export class Lobby {
   private panel: Panel = 'none';
   private filter: RoomFilter = { mode: 'all', hideFull: false, query: '' };
   private selectedRoom: number | null = null;
-  private timers: number[] = [];
+  private timers: number[] = []; // jogadores simulados ficando prontos
+  private startTimer = 0; // dono simulado iniciando a partida
   private preview: CharacterPreview | null = null;
 
   private readonly el = {
@@ -61,7 +62,7 @@ export class Lobby {
   // ---------- atalhos de estado
 
   private character() { return characterById(this.profile.characterId) ?? CHARACTERS[0]; }
-  private me(): Player { return { name: this.profile.name, level: this.profile.level, ready: false }; }
+  private me(): Player { return { id: MY_ID, name: this.profile.name, level: this.profile.level, ready: false }; }
   private myRoom(): Room | undefined { return this.rooms.find((r) => r.id === this.roomId); }
 
   private saveProfile(): void { write(PROFILE_KEY, saveProfile(this.profile)); }
@@ -169,14 +170,21 @@ export class Lobby {
     else if (this.panel === 'create') content = this.createPanel();
     else if (this.panel === 'settings') content = this.settingsPanel();
     else if (this.panel === 'characters') content = this.charactersPanel();
-    const hadFocus = this.el.layer.contains(document.activeElement);
+    const prev = document.activeElement;
+    const keepFocus = prev instanceof HTMLElement && this.el.layer.contains(prev);
+    const focusKey = keepFocus ? prev.dataset.focus : undefined;
     this.el.layer.hidden = !content;
     this.el.layer.replaceChildren(...(content ? [content] : []));
     // painel aberto: o resto da tela fica fora do alcance do Tab e de leitores de tela
     for (const el of [this.el.top, this.el.left, this.el.right, this.el.stage, this.el.charBar]) el.inert = !!content;
     // painel grande cobre o personagem: para de desenhar o 3D
     this.preview?.setActive(!content || this.panel === 'characters');
-    if (content && !hadFocus) content.querySelector<HTMLElement>('[autofocus], button')?.focus();
+    if (!content) return;
+    // re-renderizou com o foco dentro: volta para o mesmo controle (marcado com data-focus);
+    // painel novo ou controle sumiu: campo com autofocus, senão o primeiro botão
+    const again = focusKey ? content.querySelector<HTMLElement>(`[data-focus="${focusKey}"]`) : null;
+    if (again) again.focus();
+    else if (!keepFocus || !prev.isConnected) (content.querySelector<HTMLElement>('[autofocus]') ?? content.querySelector<HTMLElement>('button'))?.focus();
   }
 
   private panelShell(title: string, body: HTMLElement[], opts: { wide?: boolean; onClose?: () => void } = {}): HTMLElement {
@@ -189,7 +197,7 @@ export class Lobby {
   private modeTabs(current: string, onPick: (id: ModeId | 'all') => void, withAll = false): HTMLElement {
     const items: { id: ModeId | 'all'; name: string }[] = [...(withAll ? [{ id: 'all' as const, name: 'Todos' }] : []), ...MODES];
     return h('div', { class: 'tabs', role: 'tablist' },
-      ...items.map((m) => h('button', { role: 'tab', 'aria-selected': String(m.id === current), class: m.id === current ? 'on' : '', onclick: () => onPick(m.id) }, m.name)));
+      ...items.map((m) => h('button', { role: 'tab', 'data-focus': `tab-${m.id}`, 'aria-selected': String(m.id === current), class: m.id === current ? 'on' : '', onclick: () => onPick(m.id) }, m.name)));
   }
 
   // ----- mapas e modo
@@ -227,12 +235,16 @@ export class Lobby {
     const search = h('input', { type: 'search', placeholder: 'Buscar sala ou número', value: this.filter.query, 'aria-label': 'Buscar sala', maxlength: ROOM_NAME_MAX });
     search.addEventListener('input', () => {
       this.filter.query = search.value;
-      // re-renderiza só a tabela para não perder o foco do campo
-      table.replaceWith(table = this.roomTable(filterRooms(this.rooms, this.filter)));
+      // re-renderiza só a lista e o detalhe para não perder o foco do campo
+      const now = filterRooms(this.rooms, this.filter);
+      if (!now.some((r) => r.id === this.selectedRoom)) this.selectedRoom = null;
+      table.replaceWith(table = this.roomTable(now));
+      detail.replaceWith(detail = this.roomDetail(now.find((r) => r.id === this.selectedRoom)));
     });
-    const hide = h('input', { type: 'checkbox', checked: this.filter.hideFull });
+    const hide = h('input', { type: 'checkbox', checked: this.filter.hideFull, 'data-focus': 'hide' });
     hide.addEventListener('change', () => { this.filter.hideFull = hide.checked; this.renderLayer(); });
     let table = this.roomTable(list);
+    let detail = this.roomDetail(selected);
     return this.panelShell('Salas', [
       this.modeTabs(this.filter.mode, (id) => { this.filter.mode = id; this.renderLayer(); }, true),
       h('div', { class: 'toolbar' },
@@ -240,7 +252,7 @@ export class Lobby {
         h('label', { class: 'check' }, hide, 'Esconder cheias e em jogo'),
         h('button', { class: 'btn ghost small', onclick: () => this.refreshRooms() }, 'ATUALIZAR'),
         h('button', { class: 'btn small', onclick: () => this.openCreate() }, 'CRIAR SALA')),
-      h('div', { class: 'rooms-split' }, table, this.roomDetail(selected)),
+      h('div', { class: 'rooms-split' }, table, detail),
     ], { wide: true });
   }
 
@@ -252,7 +264,7 @@ export class Lobby {
         const n = roomCount(r), full = isFull(r);
         const status = r.playing ? 'EM JOGO' : full ? 'CHEIA' : '';
         return h('button', {
-          class: `room-row${r.id === this.selectedRoom ? ' on' : ''}${status ? ' busy' : ''}`, role: 'option', 'aria-selected': String(r.id === this.selectedRoom),
+          class: `room-row${r.id === this.selectedRoom ? ' on' : ''}${status ? ' busy' : ''}`, role: 'option', 'data-focus': `room-${r.id}`, 'aria-selected': String(r.id === this.selectedRoom),
           onclick: () => { this.selectedRoom = r.id; this.renderLayer(); },
           ondblclick: () => this.tryJoin(r.id, ''),
         },
@@ -274,7 +286,7 @@ export class Lobby {
       trustedSvg(mapThumbSvg(map), 'thumb'),
       h('h3', {}, r.name),
       h('p', { class: 'muted' }, `Sala ${r.id} · ${modeById(r.mode)!.name} · ${map.name}`),
-      h('p', {}, `${roomCount(r)} de ${r.maxPlayers} jogadores · dono: `, h('b', {}, r.host)),
+      h('p', {}, `${roomCount(r)} de ${r.maxPlayers} jogadores · dono: `, h('b', {}, findPlayer(r, r.host)?.name ?? '—')),
       r.locked ? pass : null,
       h('button', { class: 'btn', disabled: blocked, onclick: () => this.tryJoin(r.id, pass.value) }, r.playing ? 'EM JOGO' : isFull(r) ? 'SALA CHEIA' : 'ENTRAR'));
   }
@@ -283,6 +295,7 @@ export class Lobby {
     // simulado: gera outra lista; a sala em que o jogador está (se houver) continua
     const mine = this.myRoom();
     this.rooms = [...(mine ? [mine] : []), ...createMockRooms((Date.now() & 0xffff) + 1).filter((r) => !mine || r.id !== mine.id)];
+    this.selectedRoom = null; // os números agora são de outras salas
     this.renderLayer();
     toast('Lista de salas atualizada.');
   }
@@ -343,48 +356,50 @@ export class Lobby {
   /** SIMULADO: sem servidor, os outros jogadores ficam prontos sozinhos aos poucos. */
   private simulateOthersReady(room: Room): void {
     this.clearTimers();
-    const others = [...room.teamA, ...room.teamB].filter((p) => !p.ready && p.name !== this.profile.name);
+    const others = [...room.teamA, ...room.teamB].filter((p) => !p.ready && p.id !== MY_ID && p.id !== room.host);
     others.forEach((p, i) => {
       this.timers.push(window.setTimeout(() => {
         if (this.roomId !== room.id) return;
-        this.rooms = setReady(this.rooms, room.id, p.name, true);
+        this.rooms = setReady(this.rooms, room.id, p.id, true);
         this.renderLayer();
       }, 1200 + i * 900 + Math.random() * 800));
     });
   }
 
-  private clearTimers(): void { this.timers.forEach(clearTimeout); this.timers = []; }
+  private clearTimers(): void {
+    this.timers.forEach(clearTimeout); this.timers = [];
+    clearTimeout(this.startTimer); this.startTimer = 0;
+  }
 
   private leaveRoom(): void {
     this.clearTimers();
-    this.rooms = leaveAll(this.rooms, this.profile.name);
+    this.rooms = leaveAll(this.rooms, MY_ID);
     this.roomId = null;
     this.open('rooms');
   }
 
   private roomView(r: Room): HTMLElement {
     const map = mapById(r.mapId)!, mode = modeById(r.mode)!;
-    const players = [...r.teamA, ...r.teamB];
-    const meP = players.find((p) => p.name === this.profile.name);
-    const host = r.host === this.profile.name;
-    const allReady = players.every((p) => p.ready || p.name === r.host);
+    const meP = findPlayer(r, MY_ID);
+    const host = r.host === MY_ID;
+    const allReady = everyoneReady(r);
     const slots = mode.teams ? r.maxPlayers / 2 : r.maxPlayers;
     const team = (label: string, list: Player[], cls: string) => h('div', { class: `team ${cls}` },
       h('h3', {}, label),
       ...Array.from({ length: slots }, (_, i) => {
         const p = list[i];
         if (!p) return h('div', { class: 'slot empty' }, 'vaga livre');
-        return h('div', { class: `slot${p.name === this.profile.name ? ' me' : ''}` },
+        return h('div', { class: `slot${p.id === MY_ID ? ' me' : ''}` },
           h('span', { class: 'lv' }, String(p.level)),
           h('span', { class: 'pn' }, p.name),
-          p.name === r.host ? h('em', { class: 'tag host' }, 'DONO') : h('em', { class: `tag ${p.ready ? 'ok' : ''}` }, p.ready ? 'PRONTO' : 'ESPERANDO'));
+          p.id === r.host ? h('em', { class: 'tag host' }, 'DONO') : h('em', { class: `tag ${p.ready ? 'ok' : ''}` }, p.ready ? 'PRONTO' : 'ESPERANDO'));
       }));
     const mapSelect = h('select', { 'aria-label': 'Trocar mapa da sala', disabled: !host },
       ...mapsForMode(r.mode).map((m) => h('option', { value: m.id, selected: m.id === r.mapId }, m.playable ? m.name : `${m.name} (em construção)`)));
-    mapSelect.addEventListener('change', () => { this.rooms = changeRoomMap(this.rooms, r.id, mapSelect.value, this.profile.name); this.renderLayer(); });
+    mapSelect.addEventListener('change', () => { this.rooms = changeRoomMap(this.rooms, r.id, mapSelect.value, MY_ID); this.renderLayer(); });
     const action = host
-      ? h('button', { class: 'play small', disabled: !allReady, title: allReady ? '' : 'Esperando todos ficarem prontos', onclick: () => this.launch(r) }, h('b', {}, 'INICIAR'), h('small', {}, allReady ? 'todos prontos' : 'esperando jogadores'))
-      : h('button', { class: `play small${meP?.ready ? ' off' : ''}`, onclick: () => this.toggleReady(r) }, h('b', {}, meP?.ready ? 'CANCELAR' : 'PRONTO'), h('small', {}, meP?.ready ? 'esperando o dono' : 'marcar pronto'));
+      ? h('button', { class: 'play small', 'data-focus': 'start', disabled: !allReady, title: allReady ? '' : 'Esperando todos ficarem prontos', onclick: () => this.launch(r) }, h('b', {}, 'INICIAR'), h('small', {}, allReady ? 'todos prontos' : 'esperando jogadores'))
+      : h('button', { class: `play small${meP?.ready ? ' off' : ''}`, 'data-focus': 'ready', onclick: () => this.toggleReady(r) }, h('b', {}, meP?.ready ? 'CANCELAR' : 'PRONTO'), h('small', {}, meP?.ready ? 'esperando o dono' : 'marcar pronto'));
     return h('section', { class: 'panel wide room-view', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Sala ${r.id}` },
       h('header', {},
         h('h2', {}, h('span', { class: 'num' }, `#${r.id}`), r.name, r.locked ? lockIcon() : null),
@@ -403,18 +418,32 @@ export class Lobby {
   }
 
   private toggleReady(r: Room): void {
-    const meP = [...r.teamA, ...r.teamB].find((p) => p.name === this.profile.name);
-    const ready = !meP?.ready;
-    this.rooms = setReady(this.rooms, r.id, this.profile.name, ready);
+    const ready = !findPlayer(r, MY_ID)?.ready;
+    this.rooms = setReady(this.rooms, r.id, MY_ID, ready);
+    clearTimeout(this.startTimer);
+    this.startTimer = 0;
     this.renderLayer();
-    if (!ready) { this.clearTimers(); return; }
-    // SIMULADO: o dono inicia a partida alguns segundos depois de todos estarem prontos
-    this.timers.push(window.setTimeout(() => {
+    if (!ready) return;
+    const map = mapById(r.mapId)!;
+    if (!map.playable) {
+      // SIMULADO: o dono não consegue iniciar num mapa em construção; avisa e desfaz o pronto
+      toast(`${map.name} ainda está em construção. Escolha uma sala no Porto ou crie a sua.`, 'warn');
+      this.rooms = setReady(this.rooms, r.id, MY_ID, false);
+      this.renderLayer();
+      return;
+    }
+    this.armSimulatedStart(r.id);
+  }
+
+  /** SIMULADO: o dono inicia uns segundos depois de todos estarem prontos (confere de novo a cada segundo). */
+  private armSimulatedStart(roomId: number, delay = 3000): void {
+    this.startTimer = window.setTimeout(() => {
       const room = this.myRoom();
-      if (!room || !room.teamA.concat(room.teamB).find((p) => p.name === this.profile.name)?.ready) return;
+      if (!room || room.id !== roomId || !findPlayer(room, MY_ID)?.ready) return;
+      if (!everyoneReady(room)) { this.armSimulatedStart(roomId, 1000); return; }
       toast('O dono da sala iniciou a partida.');
       this.launch(room);
-    }, 4000));
+    }, delay);
   }
 
   private quickPlay(): void {
@@ -455,7 +484,7 @@ export class Lobby {
       this.profile.name = n; this.saveProfile(); this.renderTop();
     });
     const quality = h('div', { class: 'seg' }, ...(Object.keys(PRESETS) as PresetName[]).map((p) =>
-      h('button', { class: s.preset === p ? 'on' : '', 'aria-pressed': String(s.preset === p), onclick: () => {
+      h('button', { class: s.preset === p ? 'on' : '', 'data-focus': `preset-${p}`, 'aria-pressed': String(s.preset === p), onclick: () => {
         Object.assign(s, applyPreset(s, p)); this.saveSettings(); this.renderLayer();
       } }, p)));
     const [fovMin, fovMax] = RANGES.fov!, [sMin, sMax] = RANGES.sensitivity!;
@@ -482,6 +511,11 @@ export class Lobby {
     removeEventListener('keydown', this.onKey);
     this.preview?.dispose();
   }
+}
+
+/** Todos prontos (o dono não precisa marcar). */
+function everyoneReady(r: Room): boolean {
+  return [...r.teamA, ...r.teamB].every((p) => p.ready || p.id === r.host);
 }
 
 function slider(value: number, min: number, max: number, step: number, fmt: (v: number) => string, onInput: (v: number) => void): HTMLElement {

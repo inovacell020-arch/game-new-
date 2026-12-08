@@ -36,12 +36,15 @@ export interface Character {
 }
 
 export interface Player {
+  /** identificador único: o apelido pode repetir, o id não */
+  id: string;
   name: string;
   level: number;
   ready: boolean;
-  /** o próprio jogador (para destacar na lista) */
-  me?: boolean;
 }
+
+/** id do próprio jogador neste navegador (o servidor dará um id de verdade depois) */
+export const MY_ID = 'eu';
 
 export interface Room {
   id: number;
@@ -49,7 +52,7 @@ export interface Room {
   mode: ModeId;
   mapId: string;
   maxPlayers: number;
-  /** nome de quem manda na sala (pode trocar o mapa e iniciar) */
+  /** id de quem manda na sala (pode trocar o mapa e iniciar) */
   host: string;
   teamA: Player[];
   /** vazio no modo sem equipes: todos ficam em teamA */
@@ -112,6 +115,7 @@ export const mapsForMode = (mode: ModeId): GameMap[] => MAPS.filter((m) => m.mod
 
 export const roomCount = (r: Room): number => r.teamA.length + r.teamB.length;
 export const isFull = (r: Room): boolean => roomCount(r) >= r.maxPlayers;
+export const findPlayer = (r: Room, id: string): Player | undefined => r.teamA.find((p) => p.id === id) ?? r.teamB.find((p) => p.id === id);
 
 const ANIMALS = [
   'Tucano', 'Capivara', 'Jaguar', 'Sabia', 'Boto', 'Guara', 'Arara', 'Sucuri', 'Tatu', 'Gaviao',
@@ -136,14 +140,14 @@ export function rng(seed: number): () => number {
 
 const pick = <T>(rand: () => number, list: readonly T[]): T => list[Math.floor(rand() * list.length)];
 
-function makePlayers(rand: () => number, count: number): Player[] {
+function makePlayers(rand: () => number, count: number, roomId: number): Player[] {
   const used = new Set<string>();
   const out: Player[] = [];
   while (out.length < count) {
     const name = `${pick(rand, ANIMALS)}${Math.floor(rand() * 100)}`;
     if (used.has(name)) continue;
     used.add(name);
-    out.push({ name, level: 1 + Math.floor(rand() * 60), ready: rand() > 0.3 });
+    out.push({ id: `bot-${roomId}-${out.length}`, name, level: 1 + Math.floor(rand() * 60), ready: rand() > 0.3 });
   }
   return out;
 }
@@ -161,14 +165,15 @@ export function createMockRooms(seed = 2018, count = 12): Room[] {
     const mode = pick(rand, MODES);
     const map = pick(rand, mapsForMode(mode.id));
     const maxPlayers = pick(rand, mode.sizes);
-    const players = makePlayers(rand, 1 + Math.floor(rand() * maxPlayers));
+    const id = 101 + i;
+    const players = makePlayers(rand, 1 + Math.floor(rand() * maxPlayers), id);
     rooms.push({
-      id: 101 + i,
+      id,
       name: ROOM_NAMES[i % ROOM_NAMES.length],
       mode: mode.id,
       mapId: map.id,
       maxPlayers,
-      host: players[0].name,
+      host: players[0].id,
       ...splitTeams(players, mode.teams),
       locked: rand() < 0.2,
       playing: rand() < 0.25,

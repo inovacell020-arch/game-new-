@@ -1,7 +1,7 @@
-// Regras das salas, sem DOM e sem gráficos (testadas em tests/lobbyRooms.test.ts).
+// Regras das salas, sem DOM e sem gráficos (testadas em tests/lobby.test.ts).
 // Funções puras: recebem a lista e devolvem uma nova, nunca alteram a original.
 
-import { isFull, mapById, modeById, roomCount, splitTeams, type ModeId, type Player, type Room } from './data';
+import { findPlayer, isFull, mapById, modeById, roomCount, splitTeams, type ModeId, type Player, type Room } from './data';
 
 export const ROOM_NAME_MAX = 24;
 
@@ -29,25 +29,24 @@ export function joinRoom(rooms: readonly Room[], id: number, me: Player, passwor
   if (isFull(room)) return { ok: false, reason: 'Sala cheia.' };
   // Sem servidor não há senha de verdade: aceitamos qualquer senha não vazia (provisório).
   if (room.locked && !password.trim()) return { ok: false, reason: 'Essa sala pede senha.' };
-  const clean = leaveAll(rooms, me.name);
+  const clean = leaveAll(rooms, me.id);
   const target = clean.find((r) => r.id === id)!;
   const teams = modeById(target.mode)?.teams ?? true;
-  const player: Player = { ...me, me: true, ready: false };
+  const player: Player = { ...me, ready: false };
   const joined: Room = !teams || target.teamA.length <= target.teamB.length
     ? { ...target, teamA: [...target.teamA, player] }
     : { ...target, teamB: [...target.teamB, player] };
   return { ok: true, room: joined, rooms: clean.map((r) => (r.id === id ? joined : r)) };
 }
 
-/** Tira o jogador de todas as salas e apaga salas que ficaram vazias. */
-export function leaveAll(rooms: readonly Room[], name: string): Room[] {
+/** Tira o jogador (pelo id) de todas as salas e apaga salas que ficaram vazias. */
+export function leaveAll(rooms: readonly Room[], playerId: string): Room[] {
   return rooms
     .map((r) => {
-      const inA = r.teamA.some((p) => p.name === name), inB = r.teamB.some((p) => p.name === name);
-      if (!inA && !inB) return r;
-      const teamA = r.teamA.filter((p) => p.name !== name), teamB = r.teamB.filter((p) => p.name !== name);
+      if (!findPlayer(r, playerId)) return r;
+      const teamA = r.teamA.filter((p) => p.id !== playerId), teamB = r.teamB.filter((p) => p.id !== playerId);
       // se o dono saiu, o próximo jogador vira dono
-      const host = r.host === name ? (teamA[0] ?? teamB[0])?.name ?? '' : r.host;
+      const host = r.host === playerId ? (teamA[0] ?? teamB[0])?.id ?? '' : r.host;
       return { ...r, host, teamA, teamB };
     })
     .filter((r) => roomCount(r) > 0);
@@ -71,11 +70,11 @@ export function createRoom(rooms: readonly Room[], spec: NewRoom, me: Player): C
   const map = mapById(spec.mapId);
   if (!map || !map.modes.includes(mode.id)) return { ok: false, reason: `O mapa não tem o modo ${mode.name}.` };
   if (!mode.sizes.includes(spec.maxPlayers)) return { ok: false, reason: 'Tamanho de sala inválido.' };
-  const clean = leaveAll(rooms, me.name);
+  const clean = leaveAll(rooms, me.id);
   const id = clean.reduce((max, r) => Math.max(max, r.id), 100) + 1;
   const room: Room = {
-    id, name, mode: mode.id, mapId: map.id, maxPlayers: spec.maxPlayers, host: me.name,
-    ...splitTeams([{ ...me, me: true, ready: false }], mode.teams),
+    id, name, mode: mode.id, mapId: map.id, maxPlayers: spec.maxPlayers, host: me.id,
+    ...splitTeams([{ ...me, ready: false }], mode.teams),
     locked: spec.password.trim().length > 0, playing: false, ping: 8,
   };
   return { ok: true, room, rooms: [room, ...clean] };
@@ -94,15 +93,15 @@ export function quickMatch(rooms: readonly Room[], mode: ModeId, mapId: string):
 }
 
 /** Troca o mapa da sala. Só o dono pode; pedido de outro jogador é ignorado. */
-export function changeRoomMap(rooms: readonly Room[], id: number, mapId: string, by: string): Room[] {
+export function changeRoomMap(rooms: readonly Room[], id: number, mapId: string, byId: string): Room[] {
   return rooms.map((r) => {
-    if (r.id !== id || r.host !== by) return r;
+    if (r.id !== id || r.host !== byId) return r;
     const map = mapById(mapId);
     return map && map.modes.includes(r.mode) ? { ...r, mapId } : r;
   });
 }
 
-export function setReady(rooms: readonly Room[], id: number, name: string, ready: boolean): Room[] {
-  const upd = (list: Player[]) => list.map((p) => (p.name === name ? { ...p, ready } : p));
+export function setReady(rooms: readonly Room[], id: number, playerId: string, ready: boolean): Room[] {
+  const upd = (list: Player[]) => list.map((p) => (p.id === playerId ? { ...p, ready } : p));
   return rooms.map((r) => (r.id === id ? { ...r, teamA: upd(r.teamA), teamB: upd(r.teamB) } : r));
 }
