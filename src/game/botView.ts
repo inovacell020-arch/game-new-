@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Bot } from '../core/bots';
+import type { Bot, HitZone } from '../core/bots';
 import { PLAYER } from '../core/player';
 import { flashTexture } from '../world/textures';
 
@@ -8,7 +8,7 @@ import { flashTexture } from '../world/textures';
 // andar, o tronco acompanha a mira, cai para trás ao morrer e afunda no chão.
 // Sombra: mancha de contato (a sombra do sol é estática e não acompanharia).
 
-const mats = () => ({
+export const soldierMats = () => ({
   uniform: new THREE.MeshStandardMaterial({ color: 0x575c4e, roughness: 0.8 }),
   vest: new THREE.MeshStandardMaterial({ color: 0x23262a, roughness: 0.7 }),
   helmet: new THREE.MeshStandardMaterial({ color: 0x2d3229, roughness: 0.55, metalness: 0.2 }),
@@ -25,7 +25,18 @@ function box(w: number, h: number, d: number, m: THREE.Material, x = 0, y = 0, z
   return me;
 }
 
-class OneBot {
+/** o que o boneco precisa saber de quem ele desenha (bot do treino ou jogador do online) */
+export interface Puppet {
+  readonly alive: boolean;
+  readonly deadFor: number;
+  readonly yaw: number;
+  readonly pitch: number;
+  readonly lastZone: HitZone;
+  readonly firedThisFrame: boolean;
+  readonly body: { readonly height: number; readonly speed: number; readonly velocity: THREE.Vector3 };
+}
+
+export class OneBot {
   readonly root = new THREE.Group();
   private body = new THREE.Group();   // tudo que cai na morte
   private upper = new THREE.Group();  // tronco: gira com a mira (pitch)
@@ -42,7 +53,7 @@ class OneBot {
   private sYaw: number | null = null;
   private blob: THREE.Mesh;
 
-  constructor(m: ReturnType<typeof mats>, flashMap: THREE.Texture, blobMat: THREE.Material) {
+  constructor(m: ReturnType<typeof soldierMats>, flashMap: THREE.Texture, blobMat: THREE.Material) {
     this.root.add(this.body);
     // pernas (pivô no quadril)
     for (const [leg, x] of [[this.legL, -0.11], [this.legR, 0.11]] as const) {
@@ -85,7 +96,7 @@ class OneBot {
     this.root.add(this.blob);
   }
 
-  update(b: Bot, dt: number, feet: THREE.Vector3) {
+  update(b: Puppet, dt: number, feet: THREE.Vector3) {
     this.root.visible = b.alive || b.deadFor < 7;
     if (!this.root.visible) return;
     this.root.position.copy(feet);
@@ -140,7 +151,7 @@ export class BotViews {
   private band: THREE.MeshStandardMaterial;
 
   constructor(bots: readonly Bot[], blobMap: THREE.Texture) {
-    const m = mats(), flash = flashTexture();
+    const m = soldierMats(), flash = flashTexture();
     this.band = m.band;
     const blobMat = new THREE.MeshBasicMaterial({ color: 0, alphaMap: blobMap, transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
     for (let i = 0; i < bots.length; i++) { const v = new OneBot(m, flash, blobMat); this.views.push(v); this.root.add(v.root); }

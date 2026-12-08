@@ -97,6 +97,29 @@ export function yawTo(d: THREE.Vector3) { return Math.atan2(-d.x, -d.z); }
 export function angleDiff(a: number, b: number) { let d = a - b; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return d; }
 const at = (p: THREE.Vector3, h: number) => new THREE.Vector3(p.x, p.y + h, p.z);
 
+/**
+ * Raio contra as partes do corpo de um soldado (bot ou jogador do online).
+ * Pura: o servidor usa a mesma conta para conferir os tiros.
+ */
+export function hitTestBody(ray: THREE.Ray, maxDist: number, feet: THREE.Vector3, yaw: number, height: number): { distance: number; zone: HitZone; point: THREE.Vector3 } | null {
+  // leva o raio para o espaço do corpo (pés na origem, sem giro, altura normalizada)
+  const sy = height / PLAYER.stand;
+  const q = new THREE.Quaternion().setFromAxisAngle(UP, -yaw);
+  const o = ray.origin.clone().sub(feet).applyQuaternion(q); o.y /= sy;
+  const d = ray.direction.clone().applyQuaternion(q); d.y /= sy;
+  const local = new THREE.Ray(o, d.clone().normalize());
+  let best: { t: number; zone: HitZone } | null = null;
+  const p = new THREE.Vector3();
+  for (const z of ZONES) {
+    if (!local.intersectBox(z.box, p)) continue;
+    // parâmetro t no raio original (a escala em y muda o comprimento)
+    const t = p.clone().sub(o).length() / d.length();
+    if (!best || t < best.t) best = { t, zone: z.zone };
+  }
+  if (!best || best.t > maxDist) return null;
+  return { distance: best.t, zone: best.zone, point: ray.at(best.t, new THREE.Vector3()) };
+}
+
 export class Bot {
   readonly body: PlayerBody;
   readonly health = new Health(BOT.hp, 6, 10);
@@ -155,22 +178,7 @@ export class Bot {
   /** Raio contra as partes do corpo (girando com o bot e encolhendo quando agachado). */
   hitTest(ray: THREE.Ray, maxDist: number): { distance: number; zone: HitZone; point: THREE.Vector3 } | null {
     if (!this.alive) return null;
-    // leva o raio para o espaço do bot (pés na origem, sem giro, altura normalizada)
-    const f = this.body.feet, sy = this.body.height / PLAYER.stand;
-    const q = new THREE.Quaternion().setFromAxisAngle(UP, -this.yaw);
-    const o = ray.origin.clone().sub(f).applyQuaternion(q); o.y /= sy;
-    const d = ray.direction.clone().applyQuaternion(q); d.y /= sy;
-    const local = new THREE.Ray(o, d.clone().normalize());
-    let best: { t: number; zone: HitZone } | null = null;
-    const p = new THREE.Vector3();
-    for (const z of ZONES) {
-      if (!local.intersectBox(z.box, p)) continue;
-      // parâmetro t no raio original (a escala em y muda o comprimento)
-      const t = p.clone().sub(o).length() / d.length();
-      if (!best || t < best.t) best = { t, zone: z.zone };
-    }
-    if (!best || best.t > maxDist) return null;
-    return { distance: best.t, zone: best.zone, point: ray.at(best.t, new THREE.Vector3()) };
+    return hitTestBody(ray, maxDist, this.body.feet, this.yaw, this.body.height);
   }
 
   /** Leva dano; quem atirou vira o alvo. Retorna true se morreu. */

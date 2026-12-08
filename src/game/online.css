@@ -1,0 +1,28 @@
+/* Partida online: placar do topo, abates, placar completo (Tab) e aviso de conexão */
+#on-top, #on-feed, #on-board, #on-status { display: none; }
+body.online #on-top { display: flex; position: fixed; top: 12px; left: 50%; transform: translateX(-50%); gap: 14px; align-items: center;
+  padding: 6px 14px; background: var(--panel); border: 1px solid rgba(255,255,255,.08); font-size: 15px; letter-spacing: .04em; z-index: 6; pointer-events: none; }
+#on-top .sc { color: var(--c, var(--ink)); text-transform: uppercase; }
+#on-top .sc b { font-size: 22px; color: var(--ink); margin: 0 4px; }
+#on-top .clock { font-variant-numeric: tabular-nums; font-size: 18px; color: var(--accent); min-width: 52px; text-align: center; }
+body.online #on-feed { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; position: fixed; top: 60px; right: 16px; z-index: 6; pointer-events: none; }
+#on-feed div { background: rgba(10,12,14,.7); padding: 3px 10px; font-size: 14px; border-left: 3px solid rgba(255,255,255,.3); }
+#on-feed div.me { border-color: var(--accent); }
+#on-feed div.dead { border-color: #ff5038; }
+body.online #on-board:not([hidden]) { display: block; position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); min-width: min(560px, 92vw);
+  max-height: 80vh; overflow: auto; padding: 18px 22px; background: rgba(12,14,16,.92); border: 1px solid rgba(255,255,255,.1); z-index: 20; }
+#on-board h2 { margin: 0 0 8px; text-align: center; letter-spacing: .12em; font-size: 34px; }
+#on-board.win h2 { color: var(--accent); }
+#on-board.loss h2 { color: #ff6a3d; }
+#on-board h3 { margin: 12px 0 4px; text-transform: uppercase; letter-spacing: .08em; }
+#on-board table { width: 100%; border-collapse: collapse; font-size: 15px; }
+#on-board th { text-align: left; font-weight: 500; opacity: .6; font-size: 12px; text-transform: uppercase; }
+#on-board td, #on-board th { padding: 4px 6px; }
+#on-board td:not(:first-child), #on-board th:not(:first-child) { text-align: right; width: 64px; }
+#on-board tr.me td { color: var(--accent); }
+#on-board .hint, #on-board .back { opacity: .6; text-align: center; margin: 12px 0 0; font-size: 13px; }
+body.online #on-status:not([hidden]):not(:empty) { display: block; position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%); padding: 8px 16px;
+  background: rgba(120,30,20,.85); z-index: 30; font-size: 15px; }
+/* online não tem troca de time no menu (o time vem da sala) */
+body.online .menu-btn[data-panel="team"] { display: none; }
+body.online #score { display: none; }

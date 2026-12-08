@@ -13,9 +13,11 @@ import { gunPic, gunSvg } from './gunArt';
 import { gameUrl } from './launch';
 import { CharacterPreview } from './preview';
 import { cleanName, loadProfile, NAME_MAX, PROFILE_KEY, saveProfile, type Profile } from './profile';
-import { changeRoomMap, createRoom, filterRooms, joinRoom, leaveAll, quickMatch, ROOM_NAME_MAX, setReady, type RoomFilter } from './rooms';
+import { changeRoomMap, createRoom, everyoneReady, filterRooms, joinRoom, leaveAll, quickMatch, ROOM_NAME_MAX, setReady, type RoomFilter } from './rooms';
 import { mapThumbSvg } from './thumbs';
 import { LobbyMusic } from './music';
+import { NetClient, serverAvailable } from '../net/client';
+import { isOnlineMode, type ServerMsg } from '../net/protocol';
 import { CR_RULES, CURRENCY, RARITY, RENT_DAYS, SELL_RATE, SKINS, crForMatch, weaponPrice, type Skin } from './shop';
 
 /** Mesma chave que o jogo usa (src/main.ts). Se o jogo mudar a versão, mude aqui também. */
@@ -32,6 +34,10 @@ export class Lobby {
   private profile: Profile = loadProfile(read(PROFILE_KEY));
   private settings: Settings = loadSettings(read(GAME_SETTINGS_KEY));
   private rooms: Room[] = createMockRooms();
+  /** conectado ao servidor do modo online (null = salas de exemplo, sem servidor) */
+  private net: NetClient | null = null;
+  /** id deste jogador nas salas (o servidor dá um id de verdade) */
+  private myId = MY_ID;
   private roomId: number | null = null;
   private panel: Panel = 'none';
   private filter: RoomFilter = { mode: 'all', hideFull: false, query: '' };
@@ -89,7 +95,49 @@ export class Lobby {
   // ---------- atalhos de estado
 
   private character() { return characterById(this.profile.characterId) ?? CHARACTERS[0]; }
-  private me(): Player { return { id: MY_ID, name: this.profile.name, level: rankInfo(loadProgress().xp).level, ready: false }; }
+  private me(): Player { return { id: this.myId, name: this.profile.name, level: rankInfo(loadProgress().xp).level, ready: false }; }
+  /**
+   * Página aberta pelo servidor do jogo (npm run online / iniciar-servidor.bat):
+   * troca as salas de exemplo pelas salas de verdade. Sem servidor, nada muda.
+   */
+  async goOnline(): Promise<void> {
+    if (!(await serverAvailable())) return;
+    const net = new NetClient({ name: this.profile.name, level: rankInfo(loadProgress().xp).level });
+    try { await net.connect(); } catch (e) { toast(`Servidor online: ${(e as Error).message}`, 'warn'); return; }
+    this.net = net;
+    this.myId = net.id;
+    this.clearTimers();
+    this.rooms = [];
+    this.roomId = null;
+    this.selectedRoom = null;
+    net.on(this.onNet);
+    net.onClose = (why) => {
+      this.net = null; this.myId = MY_ID; this.roomId = null;
+      this.rooms = createMockRooms();
+      toast(`${why} Atualize a página para reconectar.`, 'warn');
+      this.renderAll();
+    };
+    net.send({ t: 'rooms' });
+    document.body.classList.add('online');
+    toast('Conectado ao servidor: as salas agora são de verdade.');
+    this.renderAll();
+  }
+
+  private onNet = (m: ServerMsg): void => {
+    if (m.t === 'rooms') {
+      this.rooms = m.rooms;
+      if (this.panel === 'rooms' || this.myRoom()) this.renderLayer();
+    } else if (m.t === 'room') {
+      const was = this.roomId;
+      this.roomId = m.room?.id ?? null;
+      if (m.room) { this.rooms = this.rooms.some((r) => r.id === m.room!.id) ? this.rooms.map((r) => (r.id === m.room!.id ? m.room! : r)) : [m.room, ...this.rooms]; this.panel = 'none'; this.draft = null; }
+      if (was !== this.roomId || m.room) this.renderLayer();
+    } else if (m.t === 'launch') {
+      if (this.blocked()) { this.net?.send({ t: 'leave' }); return; }
+      location.href = `${gameUrl({ mapId: m.mapId, mode: m.mode as ModeId, roomId: m.room })}&online=1`;
+    } else if (m.t === 'error') toast(m.msg, 'warn');
+  };
+
   private myRoom(): Room | undefined { return this.rooms.find((r) => r.id === this.roomId); }
 
   private saveProfile(): void { write(PROFILE_KEY, saveProfile(this.profile)); }
@@ -383,6 +431,7 @@ export class Lobby {
   }
 
   private refreshRooms(): void {
+    if (this.net) { this.net.send({ t: 'rooms' }); toast('Lista de salas atualizada.'); return; }
     // simulado: gera outra lista; a sala em que o jogador está (se houver) continua
     const mine = this.myRoom();
     this.rooms = [...(mine ? [mine] : []), ...createMockRooms((Date.now() & 0xffff) + 1).filter((r) => !mine || r.id !== mine.id)];
@@ -393,6 +442,7 @@ export class Lobby {
 
   private tryJoin(id: number, password: string): void {
     if (this.blocked()) return;
+    if (this.net) { this.net.send({ t: 'join', room: id, password }); return; }
     const res = joinRoom(this.rooms, id, this.me(), password);
     if (!res.ok) { toast(res.reason, 'warn'); return; }
     this.enterRoom(res.rooms, res.room);
@@ -479,6 +529,11 @@ export class Lobby {
       e.preventDefault();
       if (this.blocked()) return;
       if (d.locked && !d.password.trim()) { toast('Digite a senha ou deixe a sala aberta.', 'warn'); pass.focus(); return; }
+      if (this.net) {
+        if (!isOnlineMode(d.mode)) { toast(`${modeById(d.mode)!.name} ainda não tem online. Escolha Equipe vs Equipe ou Todos contra Todos.`, 'warn'); return; }
+        this.net.send({ t: 'create', name: d.name, mode: d.mode, mapId: d.mapId, maxPlayers: d.size, password: d.locked ? d.password : '' });
+        return;
+      }
       const res = createRoom(this.rooms, { name: d.name, mode: d.mode, mapId: d.mapId, maxPlayers: d.size, password: d.locked ? d.password : '' }, this.me());
       if (!res.ok) { toast(res.reason, 'warn'); return; }
       this.draft = null;
@@ -500,7 +555,7 @@ export class Lobby {
   /** SIMULADO: sem servidor, os outros jogadores ficam prontos sozinhos aos poucos. */
   private simulateOthersReady(room: Room): void {
     this.clearTimers();
-    const others = [...room.teamA, ...room.teamB].filter((p) => !p.ready && p.id !== MY_ID && p.id !== room.host);
+    const others = [...room.teamA, ...room.teamB].filter((p) => !p.ready && p.id !== this.myId && p.id !== room.host);
     others.forEach((p, i) => {
       this.timers.push(window.setTimeout(() => {
         if (this.roomId !== room.id) return;
@@ -517,15 +572,16 @@ export class Lobby {
 
   private leaveRoom(): void {
     this.clearTimers();
-    this.rooms = leaveAll(this.rooms, MY_ID);
+    if (this.net) this.net.send({ t: 'leave' });
+    else this.rooms = leaveAll(this.rooms, this.myId);
     this.roomId = null;
     this.open('rooms');
   }
 
   private roomView(r: Room): HTMLElement {
     const map = mapById(r.mapId)!, mode = modeById(r.mode)!;
-    const meP = findPlayer(r, MY_ID);
-    const host = r.host === MY_ID;
+    const meP = findPlayer(r, this.myId);
+    const host = r.host === this.myId;
     const allReady = everyoneReady(r);
     const slots = mode.teams ? r.maxPlayers / 2 : r.maxPlayers;
     const team = (label: string, list: Player[], cls: string) => h('div', { class: `team ${cls}` },
@@ -533,14 +589,14 @@ export class Lobby {
       ...Array.from({ length: slots }, (_, i) => {
         const p = list[i];
         if (!p) return h('div', { class: 'slot empty' }, 'vaga livre');
-        return h('div', { class: `slot${p.id === MY_ID ? ' me' : ''}` },
+        return h('div', { class: `slot${p.id === this.myId ? ' me' : ''}` },
           h('span', { class: 'lv', title: `Nível ${p.level}` }, trustedSvg(rankBadge(p.level, 20), 'badge')),
           h('span', { class: 'pn' }, p.name),
           p.id === r.host ? h('em', { class: 'tag host' }, 'DONO') : h('em', { class: `tag ${p.ready ? 'ok' : ''}` }, p.ready ? 'PRONTO' : 'ESPERANDO'));
       }));
     const mapSelect = h('select', { 'aria-label': 'Trocar mapa da sala', disabled: !host },
       ...mapsForMode(r.mode).map((m) => h('option', { value: m.id, selected: m.id === r.mapId }, m.playable ? m.name : `${m.name} (em construção)`)));
-    mapSelect.addEventListener('change', () => { this.rooms = changeRoomMap(this.rooms, r.id, mapSelect.value, MY_ID); this.renderLayer(); });
+    mapSelect.addEventListener('change', () => { if (this.net) { this.net.send({ t: 'map', mapId: mapSelect.value }); return; } this.rooms = changeRoomMap(this.rooms, r.id, mapSelect.value, this.myId); this.renderLayer(); });
     const action = host
       ? h('button', { class: 'play small', 'data-focus': 'start', disabled: !allReady || this.block.blocked, title: this.block.blocked ? this.blockText() : allReady ? '' : 'Esperando todos ficarem prontos', onclick: () => this.launch(r) }, h('b', {}, 'INICIAR'), h('small', {}, this.block.blocked ? `castigo ${formatCountdown(this.block.msLeft)}` : allReady ? 'todos prontos' : 'esperando jogadores'))
       : h('button', { class: `play small${meP?.ready ? ' off' : ''}`, 'data-focus': 'ready', onclick: () => this.toggleReady(r) }, h('b', {}, meP?.ready ? 'CANCELAR' : 'PRONTO'), h('small', {}, meP?.ready ? 'esperando o dono' : 'marcar pronto'));
@@ -562,8 +618,9 @@ export class Lobby {
   }
 
   private toggleReady(r: Room): void {
-    const ready = !findPlayer(r, MY_ID)?.ready;
-    this.rooms = setReady(this.rooms, r.id, MY_ID, ready);
+    const ready = !findPlayer(r, this.myId)?.ready;
+    if (this.net) { this.net.send({ t: 'ready', ready }); return; }
+    this.rooms = setReady(this.rooms, r.id, this.myId, ready);
     clearTimeout(this.startTimer);
     this.startTimer = 0;
     this.renderLayer();
@@ -572,7 +629,7 @@ export class Lobby {
     if (!map.playable) {
       // SIMULADO: o dono não consegue iniciar num mapa em construção; avisa e desfaz o pronto
       toast(`${map.name} ainda está em construção. Escolha uma sala no Porto ou crie a sua.`, 'warn');
-      this.rooms = setReady(this.rooms, r.id, MY_ID, false);
+      this.rooms = setReady(this.rooms, r.id, this.myId, false);
       this.renderLayer();
       return;
     }
@@ -583,7 +640,7 @@ export class Lobby {
   private armSimulatedStart(roomId: number, delay = 3000): void {
     this.startTimer = window.setTimeout(() => {
       const room = this.myRoom();
-      if (!room || room.id !== roomId || !findPlayer(room, MY_ID)?.ready) return;
+      if (!room || room.id !== roomId || !findPlayer(room, this.myId)?.ready) return;
       if (!everyoneReady(room)) { this.armSimulatedStart(roomId, 1000); return; }
       toast('O dono da sala iniciou a partida.');
       this.launch(room);
@@ -592,10 +649,17 @@ export class Lobby {
 
   private quickPlay(): void {
     if (this.blocked()) return;
-    const room = quickMatch(this.rooms, this.profile.mode, this.profile.mapId);
+    // online: só os modos que o servidor já tem
+    const modeId: ModeId = this.net && !isOnlineMode(this.profile.mode) ? 'tdm' : this.profile.mode;
+    const room = quickMatch(this.rooms, modeId, this.profile.mapId);
     if (room) { this.tryJoin(room.id, ''); return; }
     // nenhuma sala aberta: cria uma com as escolhas atuais
-    const mode = modeById(this.profile.mode)!;
+    const mode = modeById(modeId)!;
+    if (this.net) {
+      const mapId = mapById(this.profile.mapId)?.playable ? this.profile.mapId : 'porto';
+      this.net.send({ t: 'create', name: `Sala do ${this.profile.name}`.slice(0, ROOM_NAME_MAX), mode: mode.id, mapId, maxPlayers: mode.sizes[1] ?? mode.sizes[0], password: '' });
+      return;
+    }
     const res = createRoom(this.rooms, { name: 'Partida rápida', mode: mode.id, mapId: this.profile.mapId, maxPlayers: mode.sizes[1] ?? mode.sizes[0], password: '' }, this.me());
     if (res.ok) this.enterRoom(res.rooms, res.room);
   }
@@ -605,6 +669,7 @@ export class Lobby {
     const map = mapById(r.mapId)!;
     if (!map.playable) { toast(`${map.name} ainda está em construção. Troque para o Porto para jogar.`, 'warn'); return; }
     this.clearTimers();
+    if (this.net) { this.net.send({ t: 'start' }); return; }
     location.href = gameUrl({ mapId: map.id, mode: r.mode, roomId: r.id });
   }
 
@@ -891,6 +956,7 @@ export class Lobby {
 
   dispose(): void {
     this.clearTimers();
+    this.net?.close();
     clearInterval(this.blockTimer);
     removeEventListener('keydown', this.onKey);
     removeEventListener('storage', this.onStorage);
@@ -940,11 +1006,6 @@ const TIER_NAMES: Record<string, string> = {
   recruta: 'Recrutas', soldado: 'Soldados', cabo: 'Cabos e especialistas', sargento: 'Sargentos',
   subtenente: 'Subtenentes', oficial: 'Oficiais', general: 'Generais',
 };
-
-/** Todos prontos (o dono não precisa marcar). */
-function everyoneReady(r: Room): boolean {
-  return [...r.teamA, ...r.teamB].every((p) => p.ready || p.id === r.host);
-}
 
 function slider(value: number, min: number, max: number, step: number, fmt: (v: number) => string, onInput: (v: number) => void): HTMLElement {
   const out = h('output', {}, fmt(value));

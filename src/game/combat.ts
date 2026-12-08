@@ -46,6 +46,8 @@ export class Combat {
   deaths = 0;
   /** false = sem bots (testes automáticos de outras partes) */
   enabled = true;
+  /** online: a vida e o renascer do jogador vêm do servidor (sem regenerar nem renascer sozinho aqui) */
+  remote = false;
   /** segundos até o jogador voltar (0 = vivo) */
   respawnIn = 0;
   lastKiller = '';
@@ -201,14 +203,14 @@ export class Combat {
   update(dt: number, renderFeet: (b: Bot, out: THREE.Vector3) => THREE.Vector3) {
     const p = this.d.physics.player;
     if (!this.playerAlive) {
-      this.respawnIn -= dt;
-      if (this.respawnIn <= 0) {
+      this.respawnIn = Math.max(this.remote ? 0 : -Infinity, this.respawnIn - dt);
+      if (this.respawnIn <= 0 && !this.remote) {
         const s = this.safeSpawn();
         p.feet.copy(s); p.prevFeet.copy(s); p.velocity.set(0, 0, 0);
         this.playerHealth.reset(); this.respawnIn = 0;
         this.d.ui.playerRespawned();
       }
-    } else this.playerHealth.update(dt);
+    } else if (!this.remote) this.playerHealth.update(dt);
 
     this.views.root.visible = this.enabled;
     if (!this.enabled) return;
@@ -240,6 +242,26 @@ export class Combat {
       const dist = w.point.distanceTo(eye);
       if (dist < 25) this.d.sfx.impact(surface, dist);
     }
+  }
+
+  /** online: o servidor mandou a vida nova (from = de onde veio o dano) */
+  setServerHealth(hp: number, from: THREE.Vector3 | null, by = '') {
+    if (!this.playerAlive) return;
+    const h = this.playerHealth, lost = h.hp - hp;
+    h.hp = THREE.MathUtils.clamp(hp, 0, h.max);
+    if (lost > 0.5 && from) { this.d.ui.damaged(from, lost); this.d.sfx.hurt(); }
+    if (h.dead) {
+      this.deaths++; this.respawnIn = PLAYER_RESPAWN; this.lastKiller = by;
+      this.d.ui.playerDied(by);
+    }
+  }
+
+  /** online: o servidor mandou renascer em at */
+  serverRespawn(at: THREE.Vector3) {
+    const p = this.d.physics.player;
+    p.feet.copy(at); p.prevFeet.copy(at); p.velocity.set(0, 0, 0);
+    this.playerHealth.reset(); this.respawnIn = 0;
+    this.d.ui.playerRespawned();
   }
 
   get waypoints(): readonly THREE.Vector3[] { return this.world.waypoints; }
