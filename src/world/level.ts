@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as T from './textures';
 import type { Surface } from './surfaces';
+import type { MapLook } from './lighting';
 
 // Mapa original "Porto": pátio de contêineres com armazém, ao entardecer.
 // Toda a geometria estática é unida por material (poucas chamadas de desenho)
@@ -23,11 +24,21 @@ export interface Level {
   surfaces: Map<THREE.Box3, Surface>;
   /** objetos destrutíveis (desenhados por world/destructibles.ts) */
   props: Props;
+  /** posição das lâmpadas dos postes (cones de luz) */
+  lamps: THREE.Vector3[];
+  /** cor de filme e neblina do mapa */
+  look: MapLook;
 }
+
+/** Porto ao anoitecer: azul-petróleo, sombras frias, postes quentes */
+export const PORTO_LOOK: MapLook = {
+  saturate: 0.72, contrast: 1.14, brightness: 1.0, tint: '#1d4a58', tintOpacity: 0.32, vignette: 0.42,
+  fogColor: 0x5d6f78, fogDensity: 0.011,
+};
 
 export interface Props {
   crates: THREE.Box3[];
-  barrels: { box: THREE.Box3; color: number }[];
+  barrels: { box: THREE.Box3; color: number; explosive?: boolean }[];
   panes: THREE.Box3[];
   materials: { wood: THREE.MeshStandardMaterial; barrel: THREE.MeshStandardMaterial; glass: THREE.MeshStandardMaterial };
 }
@@ -108,10 +119,10 @@ export function buildLevel(): Level {
     const b = new THREE.Box3(new THREE.Vector3(x - s / 2, y, z - s / 2), new THREE.Vector3(x + s / 2, y + s, z + s / 2));
     colliders.push(b); surfaces.set(b, 'wood'); props.crates.push(b);
   }
-  function barrel(x: number, z: number, color: number) {
+  function barrel(x: number, z: number, color: number, explosive = false) {
     const r = 0.3, h = 0.9;
     const b = new THREE.Box3(new THREE.Vector3(x - r, 0, z - r), new THREE.Vector3(x + r, h, z + r));
-    colliders.push(b); approxColliders.add(b); surfaces.set(b, 'metal'); props.barrels.push({ box: b, color });
+    colliders.push(b); approxColliders.add(b); surfaces.set(b, 'metal'); props.barrels.push({ box: b, color, explosive });
   }
   /** vidro de janela (quebra) com fundo escuro atrás; nx/nz = direção para fora da parede */
   function pane(cx: number, cy: number, cz: number, w: number, h: number, nx: number, nz: number) {
@@ -186,8 +197,8 @@ export function buildLevel(): Level {
     colliders.push(b); approxColliders.add(b); surfaces.set(b, 'sand');
   };
   sandbagWall(-6, 4, 5, 0); sandbagWall(6, 9, 5, 0); sandbagWall(-14, 14, 4, Math.PI / 2); sandbagWall(2, 20, 6, 0); sandbagWall(-2, -4, 4, 0);
-  for (const [x, z, red] of [[-9, 2, 0], [-9.7, 2.6, 1], [12, 16, 0], [12.7, 16.4, 0], [-18, -2, 1], [3, 29, 0], [-30, 30, 1], [-29.3, 30.5, 0]])
-    barrel(x, z, red ? 0x8a2a1c : 0x1f4d7a);
+  for (const [x, z, red] of [[-9, 2, 0], [-9.7, 2.6, 1], [12, 16, 0], [12.7, 16.4, 0], [-18, -2, 1], [3, 29, 0], [-30, 30, 1], [-29.3, 30.5, 0], [2.4, 11.6, 1], [-17.2, 21, 1]])
+    barrel(x, z, red ? 0x8a2a1c : 0x1f4d7a, red === 1); // vermelhos explodem
   for (const [x, z, s] of [[0, 10, 1.3], [1.3, 10.2, 1.3], [0.6, 10.1, 1.1], [-20, 22, 1.4], [-18.6, 22, 1.4], [16, 2, 1.2], [-24, -6, 1.3], [24, 30, 1.3], [-4, 30, 1.2]] as const)
     crate(x, 0, z, s);
   crate(0.6, 1.3, 10.1, 1); crate(-19.3, 1.4, 22, 1.2);
@@ -197,7 +208,9 @@ export function buildLevel(): Level {
   for (let x = -36; x <= -22; x += 3.5) box(x, 0, 6, 0.12, 0.01, 6.6, mats.paint, 1, false);
 
   // --- Postes de luz
+  const lamps: THREE.Vector3[] = [];
   for (const [x, z] of [[-14, 6], [14, 6], [-14, 28], [14, 28], [0, -38.6], [-30, -30]]) {
+    lamps.push(new THREE.Vector3(x, 6.2, z + 1.1));
     box(x, 0, z, 0.22, 6.5, 0.22, mats.metal, 2);
     box(x, 6.4, z + 0.6, 0.16, 0.16, 1.3, mats.metal, 2, false);
     box(x, 6.25, z + 1.1, 0.5, 0.12, 0.3, mats.lamp, 1, false);
@@ -272,5 +285,5 @@ export function buildLevel(): Level {
   const materials = [...Object.values(mats), groundMat, cMat, blobMat];
   const spawns = [new THREE.Vector3(0, 0, 32), new THREE.Vector3(-30, 0, 2), new THREE.Vector3(18, 0, -36), new THREE.Vector3(-6, 0, -20)];
   const bounds = new THREE.Box3(new THREE.Vector3(-S, 0, -S), new THREE.Vector3(S, 20, S));
-  return { colliders, approxColliders, shootables, materials, root, spawns, bounds, surfaces, props };
+  return { colliders, approxColliders, shootables, materials, root, spawns, bounds, surfaces, props, lamps, look: PORTO_LOOK };
 }

@@ -110,4 +110,30 @@ describe('Destructibles', () => {
     for (let i = 0; i < 60; i++) d.update(1 / 60);
     expect(top.min.y).toBeCloseTo(0, 5);
   });
+
+  it('barril vermelho explode, quebra a caixa perto e acende o outro barril vermelho em cadeia', () => {
+    const red1 = new THREE.Box3(V(-0.3, 0, -0.3), V(0.3, 0.9, 0.3));
+    const red2 = new THREE.Box3(V(1.2, 0, -0.3), V(1.8, 0.9, 0.3));
+    const far = new THREE.Box3(V(20, 0, 20), V(20.6, 0.9, 20.6));
+    const crate = new THREE.Box3(V(-0.5, 0, 1), V(0.5, 1, 2));
+    const { d, colliders, events } = setup({ crates: [crate], barrels: [{ box: red1, color: 0, explosive: true }, { box: red2, color: 0, explosive: true }, { box: far, color: 0, explosive: true }] });
+    expect(d.hit(red1, V(1, 0, 0), 60)).toBe(true);
+    expect(events.map((e) => e.kind)).toEqual(['explosion', 'crate']);
+    expect(colliders).not.toContain(red1);
+    expect(colliders).not.toContain(crate);
+    expect(colliders).toContain(red2); // ainda não: a cadeia tem um atraso curto
+    for (let i = 0; i < 30; i++) d.update(1 / 60);
+    expect(colliders).not.toContain(red2);
+    expect(events.filter((e) => e.kind === 'explosion')).toHaveLength(2);
+    expect(colliders).toContain(far);
+  });
+
+  it('explosão não atravessa parede', () => {
+    const red = new THREE.Box3(V(-0.3, 0, -0.3), V(0.3, 0.9, 0.3));
+    const wall = new THREE.Box3(V(0.8, 0, -3), V(1.0, 4, 3));
+    const crate = new THREE.Box3(V(1.5, 0, -0.5), V(2.5, 1, 0.5));
+    const { d, colliders } = setup({ crates: [crate], barrels: [{ box: red, color: 0, explosive: true }] }, [wall]);
+    d.hit(red, V(1, 0, 0), 100);
+    expect(colliders).toContain(crate);
+  });
 });

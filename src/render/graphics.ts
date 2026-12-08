@@ -6,6 +6,7 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import type { Settings } from '../core/settings';
 import { DynamicResolution } from '../core/dynamicResolution';
 
@@ -30,6 +31,23 @@ const MAP_HALF = 41;
  */
 const SKY_GAIN = 0.12;
 
+/** desfoque em disco (12 amostras) para o mundo durante a recarga */
+const BlurShader = {
+  uniforms: { tDiffuse: { value: null }, uRadius: { value: new THREE.Vector2() } },
+  vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse; uniform vec2 uRadius; varying vec2 vUv;
+    void main() {
+      vec4 c = texture2D(tDiffuse, vUv);
+      for (int i = 0; i < 12; i++) {
+        float a = float(i) * 2.3999632; // ângulo de ouro: amostras espalhadas
+        float r = sqrt((float(i) + 0.5) / 12.0);
+        c += texture2D(tDiffuse, vUv + vec2(cos(a), sin(a)) * r * uRadius);
+      }
+      gl_FragColor = c / 13.0;
+    }`,
+};
+
 function dimSky(sky: Sky, gain: number) {
   const m = sky.material;
   m.uniforms.skyGain = { value: gain };
@@ -43,6 +61,14 @@ export class Graphics {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(78, 1, 0.05, 400);
   readonly dynRes = new DynamicResolution();
+  /**
+   * A arma em primeira pessoa é desenhada numa segunda passada, com campo de
+   * visão próprio (mais fechado = arma maior e sem distorção) e por cima do
+   * mundo (nunca atravessa paredes).
+   */
+  readonly viewScene = new THREE.Scene();
+  readonly viewCamera = new THREE.PerspectiveCamera(58, 1, 0.01, 10);
+  private viewSun = new THREE.DirectionalLight(0xffffff, 2);
   private sky = new Sky();
   private skyScene = new THREE.Scene();
   private skyCube = new THREE.WebGLCubeRenderTarget(512, { type: THREE.HalfFloatType });
@@ -54,7 +80,11 @@ export class Graphics {
   private gtao: GTAOPass;
   private bloom: UnrealBloomPass;
   private smaa: SMAAPass;
-  private fog = new THREE.Fog(0xc8d2da, 90, 380);
+  private blur: ShaderPass;
+  /** 0..1: desfoque do mundo na recarga (a arma continua nítida, é desenhada depois) */
+  reloadBlur = 0;
+  /** neblina exponencial: o fundo fica "lavado" na cor do mapa (ver setLook) */
+  private fog = new THREE.FogExp2(0x5d6f78, 0.011);
   private size = { width: 1, height: 1, dpr: 1 };
   /** o composer só é redimensionado quando está em uso */
   private composerKey = '';
@@ -84,12 +114,24 @@ export class Graphics {
     sh.mapSize.set(settings.shadowRes, settings.shadowRes);
     this.scene.add(this.sun, this.sun.target);
 
-    this.composer = new EffectComposer(r);
+    // a arma é a estrela da tela: luz própria (de cima e da esquerda) para brilhar mesmo no escuro
+    const key = new THREE.DirectionalLight(0xffe2c0, 1.6); key.position.set(-1, 1.2, 0.6);
+    const rim = new THREE.DirectionalLight(0x9cc4dc, 1.1); rim.position.set(1.2, 0.3, -1);
+    this.viewScene.add(this.viewCamera, this.viewSun, this.viewSun.target, key, rim, new THREE.HemisphereLight(0x8fa6b6, 0x2a2420, 0.9));
+
+    // alvo com MSAA: ligar o desfoque da recarga no Médio não perde o anti-serrilhado
+    this.composer = new EffectComposer(r, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.gtao = new GTAOPass(this.scene, this.camera, 1, 1);
     this.gtao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.5, thickness: 1.5, scale: 1.2, samples: 8 });
     this.gtao.blendIntensity = 0.9;
     this.composer.addPass(this.gtao);
+    this.blur = new ShaderPass(BlurShader);
+    this.blur.enabled = false;
+    this.composer.addPass(this.blur);
+    const viewPass = new RenderPass(this.viewScene, this.viewCamera);
+    viewPass.clear = false; viewPass.clearDepth = true;
+    this.composer.addPass(viewPass);
     // limiar alto: só as luzes (lâmpadas, clarão do tiro) brilham, não o céu
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.22, 0.25, 4.0);
     this.composer.addPass(this.bloom);
@@ -98,7 +140,7 @@ export class Graphics {
     this.composer.addPass(this.smaa);
   }
 
-  private get usePost() { return this.settings.ao || this.settings.bloom; }
+  private get usePost() { return this.settings.ao || this.settings.bloom || this.reloadBlur > 0.01; }
 
   /** Atualiza céu, cor/direção do sol e neblina. regenEnv refaz a luz do céu (mais caro). */
   updateSun(regenEnv = true) {
@@ -117,14 +159,20 @@ export class Graphics {
     const day = THREE.MathUtils.clamp(s.sunElevation / 40, 0, 1);
     this.sun.color.copy(new THREE.Color(0xff9150).lerp(new THREE.Color(0xfff4e6), day));
     this.sun.intensity = 1.4 + day * 2.4;
-    this.fog.color.set(0xb9a48a).lerp(new THREE.Color(0xcfd9e2), day);
+    // luz da arma: mesma cor do sol, vinda de onde o sol está em relação à câmera
+    this.viewSun.color.copy(this.sun.color); this.viewSun.intensity = this.sun.intensity * 0.6;
     if (regenEnv) {
       this.envRT?.dispose();
       this.envRT = this.pmrem.fromScene(this.skyScene, 0.02);
       this.scene.environment = this.envRT.texture;
+      this.viewScene.environment = this.envRT.texture;
     }
     this.scene.environmentIntensity = s.envIntensity;
+    this.viewScene.environmentIntensity = s.envIntensity;
   }
+
+  /** neblina do mapa */
+  setFog(color: number, density: number) { this.fog.color.set(color); this.fog.density = density; }
 
   setShadowRes(size: number) {
     const sh = this.sun.shadow;
@@ -146,8 +194,11 @@ export class Graphics {
     this.scene.fog = s.fog ? this.fog : null;
     this.renderer.toneMappingExposure = s.exposure;
     this.scene.environmentIntensity = s.envIntensity;
+    this.viewScene.environmentIntensity = s.envIntensity;
     if (!s.autoRes) this.dynRes.reset();
-    return this.resize();
+    const size = this.resize();
+    this.sizeComposer(); // já deixa pronto: a 1ª recarga não trava alocando memória
+    return size;
   }
 
   resize() {
@@ -155,6 +206,7 @@ export class Graphics {
     const dpr = Math.max(0.5, Math.min(devicePixelRatio, this.settings.maxDpr) * (this.settings.autoRes ? this.dynRes.scale : 1));
     this.renderer.setPixelRatio(dpr); this.renderer.setSize(w, h);
     this.camera.aspect = w / h; this.camera.fov = this.settings.fov; this.camera.updateProjectionMatrix();
+    this.viewCamera.aspect = w / h; this.viewCamera.updateProjectionMatrix();
     this.size = { width: Math.round(w * dpr), height: Math.round(h * dpr), dpr };
     return this.size;
   }
@@ -162,17 +214,39 @@ export class Graphics {
   /** Desenha e, se ligado, ajusta a resolução pelo tempo do quadro. Retorna true se a resolução mudou. */
   render(dt: number, frameMs: number) {
     this.renderer.info.reset();
+    this.syncViewSun();
+    this.blur.enabled = this.reloadBlur > 0.01;
+    if (this.blur.enabled) {
+      const px = 3.5 * this.reloadBlur * this.size.dpr;
+      this.blur.uniforms.uRadius.value.set(px / Math.max(1, this.size.width), px / Math.max(1, this.size.height));
+    }
     if (this.usePost) {
-      const key = `${innerWidth}x${innerHeight}@${this.size.dpr}`;
-      if (key !== this.composerKey) {
-        this.composer.setPixelRatio(this.size.dpr); this.composer.setSize(innerWidth, innerHeight);
-        this.composerKey = key;
-      }
+      this.sizeComposer();
       this.composer.render(dt);
     }
-    else this.renderer.render(this.scene, this.camera);
+    else {
+      const r = this.renderer;
+      r.render(this.scene, this.camera);
+      r.autoClear = false; r.clearDepth();
+      r.render(this.viewScene, this.viewCamera);
+      r.autoClear = true;
+    }
     if (this.settings.autoRes && this.dynRes.push(frameMs)) { this.resize(); return true; }
     return false;
+  }
+
+  private sizeComposer() {
+    const key = `${innerWidth}x${innerHeight}@${this.size.dpr}`;
+    if (key === this.composerKey) return;
+    this.composer.setPixelRatio(this.size.dpr); this.composer.setSize(innerWidth, innerHeight);
+    this.composerKey = key;
+  }
+
+  /** direção do sol vista pela câmera (para iluminar a arma igual ao mundo) */
+  private syncViewSun() {
+    const inv = this.camera.quaternion.clone().invert();
+    this.viewSun.position.copy(this.sun.position).normalize().applyQuaternion(inv).multiplyScalar(10);
+    this.viewSun.target.position.set(0, 0, 0);
   }
 
   get resolution() { return this.size; }

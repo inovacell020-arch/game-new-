@@ -13,10 +13,17 @@ interface Entry {
   index: number;
   hp: number;
   box: THREE.Box3;
+  /** barril vermelho: explode em vez de tombar */
+  explosive?: boolean;
 }
 
+/** raio (m) e dano máximo da explosão de um barril */
+export const EXPLOSION_RADIUS = 4.5;
+const EXPLOSION_DAMAGE = 160;
+
 export interface BreakEvent {
-  kind: PropKind;
+  /** 'explosion' = barril vermelho explodiu */
+  kind: PropKind | 'explosion';
   /** centro do objeto quando quebrou */
   center: THREE.Vector3;
   size: THREE.Vector3;
@@ -37,6 +44,8 @@ export class Destructibles {
   private barrels: THREE.InstancedMesh;
   private panes: THREE.InstancedMesh;
   private tipping: Tipping[] = [];
+  /** explosões em cadeia esperando o atraso (um barril acende o vizinho) */
+  private chain: { box: THREE.Box3; t: number; from: THREE.Vector3 }[] = [];
   private falling: Falling[] = [];
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
@@ -62,6 +71,7 @@ export class Destructibles {
     const c = new THREE.Color();
     barrels.forEach(({ box, color }, i) => {
       this.add('barrel', i, box);
+      if (props.barrels[i].explosive) this.byBox.get(box)!.explosive = true;
       this.barrels.setColorAt(i, c.setHex(color));
       this.placeBarrel(i, box.getCenter(this.v), this.q.identity());
     });
@@ -120,6 +130,15 @@ export class Destructibles {
     e.hp -= damage;
     if (e.hp > 0) return false;
     const ev: BreakEvent = { kind: e.kind, center: box.getCenter(new THREE.Vector3()), size: box.getSize(new THREE.Vector3()), dir: dir.clone() };
+    if (e.explosive) {
+      ev.kind = 'explosion';
+      this.hide(this.barrels, e.index);
+      this.removeCollider(box);
+      this.dirty = true;
+      this.onBreak(ev);
+      this.blast(ev.center);
+      return true;
+    }
     if (e.kind === 'crate') {
       this.hide(this.crates, e.index);
       this.removeCollider(box);
@@ -135,6 +154,37 @@ export class Destructibles {
     this.dirty = true;
     this.onBreak(ev);
     return true;
+  }
+
+  /** dano de explosão em tudo por perto; barris vermelhos atingidos explodem logo depois */
+  private blast(center: THREE.Vector3) {
+    const p = new THREE.Vector3();
+    for (const e of [...this.byBox.values()]) {
+      if (e.hp <= 0) continue;
+      const d = e.box.distanceToPoint(center);
+      if (d > EXPLOSION_RADIUS) continue;
+      if (this.blocked(center, e.box.getCenter(p))) continue; // parede no meio protege
+      const dmg = EXPLOSION_DAMAGE * (1 - d / EXPLOSION_RADIUS);
+      const dir = e.box.getCenter(p).sub(center).setY(0);
+      if (dir.lengthSq() < 1e-6) dir.set(1, 0, 0);
+      dir.normalize();
+      if (e.explosive && e.hp - dmg <= 0) {
+        // atraso curto: a cadeia de explosões fica visível
+        if (!this.chain.some((c) => c.box === e.box)) this.chain.push({ box: e.box, t: 0.12 + Math.random() * 0.15, from: center.clone() });
+      } else this.hit(e.box, dir, dmg);
+    }
+  }
+
+  /** algo fixo (parede, contêiner) entre a explosão e o alvo? destrutíveis não bloqueiam */
+  private blocked(from: THREE.Vector3, to: THREE.Vector3) {
+    const dir = to.clone().sub(from), len = dir.length();
+    if (len < 1e-4) return false;
+    const ray = new THREE.Ray(from, dir.divideScalar(len)), hit = new THREE.Vector3();
+    for (const c of this.colliders) {
+      if (this.byBox.has(c) || c.containsPoint(from)) continue;
+      if (ray.intersectBox(c, hit) && hit.distanceTo(from) < len - 0.05) return true;
+    }
+    return false;
   }
 
   /** caixas apoiadas em cima da que sumiu caem até o novo apoio */
@@ -187,6 +237,14 @@ export class Destructibles {
   /** Anima tombos e quedas. Retorna true se a sombra do mapa precisa ser refeita. */
   update(dt: number): boolean {
     const moving = this.tipping.length > 0 || this.falling.length > 0;
+    for (let k = this.chain.length - 1; k >= 0; k--) {
+      const c = this.chain[k];
+      c.t -= dt;
+      if (c.t > 0) continue;
+      this.chain.splice(k, 1);
+      const dir = c.box.getCenter(new THREE.Vector3()).sub(c.from).setY(0).normalize();
+      this.hit(c.box, dir, 1e6);
+    }
     for (let k = this.tipping.length - 1; k >= 0; k--) {
       const tp = this.tipping[k];
       tp.t = Math.min(TIP_TIME, tp.t + dt);

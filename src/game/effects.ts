@@ -10,6 +10,23 @@ import { bulletHole } from '../world/textures';
 // atirar muito não cria objetos novos nem derruba o FPS.
 
 export const MAX_DECALS = 128;
+const MAX_SCORCH = 16;
+
+/** mancha de queimado: centro preto, borda irregular que some */
+function scorchTexture(size = 128) {
+  const d = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const dx = x - size / 2 + 0.5, dy = y - size / 2 + 0.5;
+    const ang = Math.atan2(dy, dx);
+    const edge = 0.78 + 0.12 * Math.sin(ang * 5) + 0.07 * Math.sin(ang * 13 + 1); // borda irregular
+    const r = Math.hypot(dx, dy) / (size / 2) / edge;
+    const a = Math.max(0, Math.min(1, (1 - r) * 2.2)) * (0.75 + 0.25 * Math.random());
+    const i = (y * size + x) * 4; d[i] = 14; d[i + 1] = 12; d[i + 2] = 10; d[i + 3] = Math.round(a * 235);
+  }
+  const t = new THREE.DataTexture(d, size, size, THREE.RGBAFormat);
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true;
+  return t;
+}
 
 const C = (hex: number) => new THREE.Color(hex);
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
@@ -18,6 +35,13 @@ export class Effects {
   readonly root = new THREE.Group();
   readonly sparks = new Particles(400, true, 0.0);
   readonly dust = new Particles(500, false, 0.0);
+  /** fumaça preta de explosão: fica no ar por vários segundos */
+  readonly smoke = new Particles(220, false, 0.0);
+  /** bola de fogo (aditiva, cresce rápido) */
+  readonly fire = new Particles(120, true, 0.0);
+  /** luz forte da explosão (uma só, reaproveitada) */
+  readonly blastLight = new THREE.PointLight(0xffa040, 0, 16, 1.6);
+  private blastLife = 0;
   readonly shells: Chunks;
   readonly debris: Chunks;
   readonly shards: Chunks;
@@ -31,11 +55,16 @@ export class Effects {
   private q2 = new THREE.Quaternion();
   private s = new THREE.Vector3();
   private static readonly Z = new THREE.Vector3(0, 0, 1);
+  private static readonly Y = new THREE.Vector3(0, 1, 0);
+  private static readonly X = new THREE.Vector3(1, 0, 0);
+  private scorches: THREE.InstancedMesh;
+  private scorchIdx = 0;
   private motesT = 0;
 
   constructor() {
-    const brass = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.9, roughness: 0.3 });
-    this.shells = new Chunks(new THREE.CylinderGeometry(0.006, 0.006, 0.03, 6).rotateZ(Math.PI / 2), brass, 60, 3);
+    const brass = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.95, roughness: 0.22, emissive: 0x3a2a08 });
+    // cápsulas grandes e brilhantes, caindo mais devagar (efeito de cinema)
+    this.shells = new Chunks(new THREE.CylinderGeometry(0.008, 0.008, 0.042, 8).rotateZ(Math.PI / 2), brass, 50, 2.5, 11);
     const rough = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
     this.debris = new Chunks(new THREE.BoxGeometry(0.06, 0.03, 0.04), rough, 160, 4);
     const glass = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.9, roughness: 0.05, transparent: true, opacity: 0.8 });
@@ -44,16 +73,31 @@ export class Effects {
     const dMat = new THREE.MeshStandardMaterial({ map: bulletHole(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, roughness: 1 });
     this.decals = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.14, 0.14), dMat, MAX_DECALS);
     this.decals.count = 0; this.decals.frustumCulled = false; this.decals.receiveShadow = true;
-    this.root.add(this.sparks.points, this.dust.points, this.shells.mesh, this.debris.mesh, this.shards.mesh, this.decals);
+    const sMat = new THREE.MeshStandardMaterial({ map: scorchTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, roughness: 1 });
+    this.scorches = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), sMat, MAX_SCORCH);
+    this.scorches.count = 0; this.scorches.frustumCulled = false; this.scorches.receiveShadow = true;
+    this.root.add(this.blastLight, this.smoke.points, this.fire.points, this.sparks.points, this.dust.points, this.shells.mesh, this.debris.mesh, this.shards.mesh, this.decals, this.scorches);
   }
 
   get decalCount() { return this.decals.count; }
 
-  setViewport(h: number, fov: number) { this.sparks.setViewportHeight(h, fov); this.dust.setViewportHeight(h, fov); }
+  setViewport(h: number, fov: number) {
+    for (const p of [this.sparks, this.dust, this.smoke, this.fire]) p.setViewportHeight(h, fov);
+  }
 
-  decal(point: THREE.Vector3, normal: THREE.Vector3) {
+  /** mancha de queimado no chão (piscina própria, textura própria) */
+  private scorch(c: THREE.Vector3) {
+    const s = rnd(2.4, 3.2);
+    this.q.setFromAxisAngle(Effects.Y, Math.random() * Math.PI * 2).multiply(this.q2.setFromAxisAngle(Effects.X, -Math.PI / 2));
+    this.scorches.setMatrixAt(this.scorchIdx, this.m.compose(this.v.set(c.x, 0.008 + this.scorchIdx * 0.0005, c.z), this.q, this.s.set(s, s, 1)));
+    this.scorchIdx = (this.scorchIdx + 1) % MAX_SCORCH;
+    this.scorches.count = Math.min(MAX_SCORCH, this.scorches.count + 1);
+    this.scorches.instanceMatrix.needsUpdate = true;
+  }
+
+  decal(point: THREE.Vector3, normal: THREE.Vector3, size = 1) {
     this.q.setFromUnitVectors(Effects.Z, normal).multiply(this.q2.setFromAxisAngle(Effects.Z, Math.random() * Math.PI * 2));
-    const s = rnd(0.7, 1.3);
+    const s = rnd(0.7, 1.3) * size;
     this.decals.setMatrixAt(this.decalIdx, this.m.compose(this.v.copy(point).addScaledVector(normal, 0.003), this.q, this.s.setScalar(s)));
     this.decalIdx = (this.decalIdx + 1) % MAX_DECALS;
     this.decals.count = Math.min(MAX_DECALS, this.decals.count + 1);
@@ -106,6 +150,26 @@ export class Effects {
     }
   }
 
+  /**
+   * Explosão em 3 tempos: clarão + bola de fogo, pedaços escuros voando,
+   * e coluna de fumaça preta que sobe devagar e fica no ar.
+   */
+  explosion(c: THREE.Vector3) {
+    const at = (r: number, y = 0) => new THREE.Vector3(c.x + rnd(-r, r), c.y + y + rnd(-r, r) * 0.6, c.z + rnd(-r, r));
+    for (let i = 0; i < 14; i++) this.fire.spawn({ pos: at(0.4), vel: new THREE.Vector3(rnd(-2.5, 2.5), rnd(1, 4.5), rnd(-2.5, 2.5)), color: i % 3 ? 0xff8a2a : 0xfff0c0, size: rnd(0.8, 1.6), life: rnd(0.3, 0.55), gravity: -1, drag: 3, grow: 5, alpha: 0.9 });
+    for (let i = 0; i < 30; i++) this.sparks.spawn({ pos: at(0.3, 0.2), vel: new THREE.Vector3(rnd(-9, 9), rnd(3, 12), rnd(-9, 9)), color: 0xffb347, size: rnd(0.04, 0.07), life: rnd(0.5, 1.2), gravity: 12, drag: 0.8 });
+    const dark = [C(0x1d1a17), C(0x2e2721), C(0x5a1f16)];
+    for (let i = 0; i < 26; i++) this.debris.spawn(at(0.4, 0.3), new THREE.Vector3(rnd(-7, 7), rnd(4, 11), rnd(-7, 7)), rnd(1.5, 4), dark[i % 3]);
+    for (let i = 0; i < 26; i++) {
+      const t = i / 26;
+      this.smoke.spawn({ pos: at(0.6, t * 1.5), vel: new THREE.Vector3(rnd(-0.4, 0.4), rnd(0.7, 1.6), rnd(-0.4, 0.4)), color: i % 4 ? 0x1b1a19 : 0x3a3631, size: rnd(1.2, 2.2), life: rnd(7, 13), gravity: -0.05, drag: 0.35, grow: rnd(0.5, 0.9), alpha: rnd(0.45, 0.7) });
+    }
+    // marca de queimado no chão
+    this.scorch(c);
+    this.blastLight.position.set(c.x, c.y + 1.2, c.z);
+    this.blastLife = 0.45;
+  }
+
   /** fumaça na boca do cano e brasas */
   muzzle(pos: THREE.Vector3, fwd: THREE.Vector3, heavy: boolean) {
     const n = heavy ? 6 : 2;
@@ -127,7 +191,9 @@ export class Effects {
   }
 
   update(dt: number) {
-    this.sparks.update(dt); this.dust.update(dt);
+    this.blastLife = Math.max(0, this.blastLife - dt);
+    this.blastLight.intensity = 60 * (this.blastLife / 0.45) ** 2;
+    this.sparks.update(dt); this.dust.update(dt); this.smoke.update(dt); this.fire.update(dt);
     this.shells.update(dt); this.debris.update(dt); this.shards.update(dt);
   }
 }

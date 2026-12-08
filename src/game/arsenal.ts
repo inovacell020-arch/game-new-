@@ -20,6 +20,8 @@ const SHELL_COLOR: Record<WeaponId, number> = { rifle: 0xc9a14a, shotgun: 0xa326
 
 export interface ArsenalDeps {
   camera: THREE.PerspectiveCamera;
+  /** câmera da passada da arma (campo de visão próprio) */
+  viewCamera: THREE.PerspectiveCamera;
   physics: PhysicsWorld;
   effects: Effects;
   sfx: Sfx;
@@ -42,6 +44,11 @@ export class Arsenal {
   private slideKick = 0;
   private flash: THREE.Sprite;
   private flashLight: THREE.PointLight;
+  private worldFlash: THREE.PointLight;
+  private flashScale = 1;
+  private flashBase = 1;
+  private kickRoll = 0;
+  private ndc = new THREE.Vector3();
   private flashLife = 0;
   private trigger = false;
   private dryLatch = false;
@@ -64,13 +71,17 @@ export class Arsenal {
       states[id] = new WeaponState({ magSize: w.magSize, reserve: w.reserve, fireInterval: w.fireInterval, reloadTime: w.reloadTime, automatic: w.automatic });
       models[id] = buildWeaponModel(id);
       models[id].group.visible = id === this.current;
-      d.camera.add(models[id].group);
+      d.viewCamera.add(models[id].group);
     }
     this.states = states; this.models = models;
 
     this.flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: flashTexture(), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
     this.flash.visible = false;
-    this.flashLight = new THREE.PointLight(0xffa850, 0, 9, 2);
+    this.flashLight = new THREE.PointLight(0xffa850, 0, 3, 2); // ilumina a arma
+    // e outra luz no mundo, logo à frente da câmera, ilumina o ambiente
+    this.worldFlash = new THREE.PointLight(0xffa850, 0, 7, 2);
+    this.worldFlash.position.set(0.25, -0.1, -0.9);
+    d.camera.add(this.worldFlash);
     this.attachFlash();
   }
 
@@ -84,7 +95,7 @@ export class Arsenal {
     this.flash.position.copy(m.muzzle).z -= 0.04;
     this.flashLight.position.copy(m.muzzle).z -= 0.1;
     const big = this.current === 'shotgun' ? 0.34 : this.current === 'rifle' ? 0.24 : 0.16;
-    this.flash.scale.setScalar(big / m.group.scale.x);
+    this.flashBase = big / m.group.scale.x;
   }
 
   setTrigger(on: boolean) {
@@ -115,6 +126,8 @@ export class Arsenal {
     this.kick = 1; this.slideKick = 1;
     this.flashLife = this.current === 'shotgun' ? 0.07 : 0.045;
     this.flash.material.rotation = Math.random() * Math.PI;
+    this.flashScale = 0.8 + Math.random() * 0.45;
+    this.kickRoll = (Math.random() < 0.5 ? -1 : 1) * (0.008 + Math.random() * 0.01); // ×4 ao aplicar: giro de ~2–4°
     this.recoil.kick(def.kickPitch, def.kickYaw, def.shake);
     this.d.sfx.shot(this.current);
     this.onShot(def);
@@ -141,17 +154,33 @@ export class Arsenal {
     }
 
     // fumaça na boca do cano e cápsula para a direita
-    m.group.updateWorldMatrix(true, false);
-    const muzzle = m.group.localToWorld(this.v.copy(m.muzzle)).clone();
+    const muzzle = this.toWorld(m.muzzle);
     const fwd = this.dir.set(0, 0, -1).applyQuaternion(this.quat).clone();
     this.d.effects.muzzle(muzzle, fwd, this.current !== 'pistol');
-    const ej = m.group.localToWorld(this.v.copy(m.ejector)).clone();
+    const ej = this.toWorld(m.ejector);
     this.right.set(1, 0, 0).applyQuaternion(this.quat);
     const vel = this.right.clone().multiplyScalar(2.2 + Math.random()).add(this.v.set(0, 1.8 + Math.random(), 0)).addScaledVector(fwd, 0.4);
     this.d.effects.shell(ej, vel, SHELL_COLOR[this.current]);
   }
 
   private marks() { return this.current === 'shotgun' ? [0.2, 0.45, 0.7, 0.9] : [0.15, 0.6, 0.85]; }
+
+  /**
+   * Ponto do modelo da arma -> ponto no mundo que aparece no mesmo lugar da tela.
+   * A arma usa outra câmera (outro campo de visão), então converte pela tela:
+   * mesma posição na tela e mesma distância da câmera.
+   */
+  private toWorld(local: THREE.Vector3) {
+    const m = this.models[this.current], vc = this.d.viewCamera, cam = this.d.camera;
+    m.group.updateWorldMatrix(true, false);
+    const pv = m.group.localToWorld(this.v.copy(local)); // espaço da câmera da arma
+    const depth = -pv.z;
+    this.ndc.copy(pv).applyMatrix4(vc.projectionMatrix);
+    // raio da câmera do mundo passando pelo mesmo ponto da tela, cortado na mesma profundidade
+    const dirCam = new THREE.Vector3(this.ndc.x, this.ndc.y, 0.5).applyMatrix4(cam.projectionMatrixInverse);
+    dirCam.multiplyScalar(depth / -dirCam.z);
+    return dirCam.applyMatrix4(cam.matrixWorld);
+  }
 
   /** etapas do som de recarga ao longo da animação */
   private reloadSounds() {
@@ -200,7 +229,10 @@ export class Arsenal {
     this.flashLife -= dt;
     const fl = this.flashLife > 0;
     this.flash.visible = fl;
-    this.flashLight.intensity = fl ? (this.current === 'shotgun' ? 9 : 5) : 0;
+    // pico no primeiro quadro, some nos seguintes
+    if (fl) this.flash.scale.setScalar(this.flashBase * this.flashScale * (0.6 + 0.4 * Math.min(1, this.flashLife / 0.03)));
+    this.flashLight.intensity = fl ? (this.current === 'shotgun' ? 6 : 3.5) : 0;
+    this.worldFlash.intensity = fl ? (this.current === 'shotgun' ? 14 : 8) : 0;
 
     const m = this.models[this.current];
     const t = performance.now() / 1000;
@@ -212,7 +244,9 @@ export class Arsenal {
       m.rest.y + Math.abs(Math.cos(t * 9)) * 0.008 * sway - r * 0.12 - low * 0.25 + THREE.MathUtils.clamp(look.dy * 0.00004, -0.02, 0.02),
       m.rest.z + this.kick * m.kickBack,
     );
-    m.group.rotation.set(this.kick * (this.current === 'shotgun' ? 0.16 : 0.07) - r * 0.5 - low * 0.6, 0, r * 0.4);
+    // coice: sobe ~2.6° (escopeta ~7°, bem mais pesada), gira um pouco e volta em ~100 ms
+    const k = this.kick * this.kick * (3 - 2 * this.kick); // suaviza a volta
+    m.group.rotation.set(k * (this.current === 'shotgun' ? 0.12 : 0.045) - r * 0.5 - low * 0.6, 0, r * 0.4 + k * this.kickRoll * 4);
     // bomba da escopeta corre para trás e volta; ferrolho da pistola recua rápido
     const phase = 1 - this.slideKick; // 0 no tiro, 1 quando terminou
     const pump = THREE.MathUtils.clamp((phase - 0.5) / 0.5, 0, 1);

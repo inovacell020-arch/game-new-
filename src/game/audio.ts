@@ -137,6 +137,16 @@ export class Sfx {
     }
   }
 
+  /** explosão: estalo, estrondo grave longo e eco */
+  explosion(dist: number) {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime + Math.min(0.3, dist / 340), out = this.distGain(dist * 0.5);
+    this.burst(t, 0.05, 'highpass', 1800, 0.7, 1.2, 0.3, out);
+    this.burst(t, 1.4, 'lowpass', 700, 0.8, 1.6, 1.4, out);
+    this.tone(t, 90, 28, 0.9, 2.2, 'sine', 0.8, out);
+    for (let i = 0; i < 5; i++) this.burst(t + 0.1 + Math.random() * 0.6, 0.08, 'bandpass', 600 + Math.random() * 1500, 2, 0.25, 0.3, out);
+  }
+
   shell() {
     if (!this.ready) return;
     const t = this.ctx!.currentTime;

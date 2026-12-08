@@ -15,7 +15,7 @@ export class Chunks {
   /** chamado no primeiro quique (ex.: tilintar da cápsula) */
   onBounce: (pos: THREE.Vector3) => void = () => {};
 
-  constructor(geo: THREE.BufferGeometry, mat: THREE.Material, readonly capacity: number, private lifetime = 6) {
+  constructor(geo: THREE.BufferGeometry, mat: THREE.Material, readonly capacity: number, private lifetime = 6, private gravity = 18) {
     this.mesh = new THREE.InstancedMesh(geo, mat, capacity);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
@@ -46,7 +46,7 @@ export class Chunks {
       dirty = true;
       this.life[i] -= dt;
       const p = this.p[i], v = this.v[i];
-      v.y -= 18 * dt;
+      v.y -= this.gravity * dt;
       p.addScaledVector(v, dt);
       if (p.y < 0.02) {
         p.y = 0.02;

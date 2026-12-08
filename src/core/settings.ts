@@ -40,7 +40,7 @@ export const QUALITY_KEYS = ['shadows', 'shadowRes', 'ao', 'bloom', 'smaa', 'max
 
 export const DEFAULT_SETTINGS: Settings = {
   preset: 'Médio', ...PRESETS.Médio, autoRes: true, cinematic: true,
-  fog: true, sunElevation: 38, sunAzimuth: 140, exposure: 0.85, envIntensity: 0.8, fov: 78, sensitivity: 0.0022,
+  fog: true, sunElevation: 8, sunAzimuth: 140, exposure: 1.15, envIntensity: 1.0, fov: 78, sensitivity: 0.0022,
 };
 
 /** Faixas válidas dos números (mesmas do painel). */

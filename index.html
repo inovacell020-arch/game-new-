@@ -13,11 +13,24 @@
 <body>
   <div id="app"></div>
 
-  <div id="cine" aria-hidden="true"><div id="grain"></div></div>
+  <div id="blast" aria-hidden="true"></div>
+  <div id="cine" aria-hidden="true"><div id="tint"></div><div id="vig"></div><div id="grain"></div></div>
   <div id="hud" aria-hidden="true">
     <div id="crosshair"></div>
-    <div id="weapon-box"><div id="weapon-name">Fuzil R-47</div><div id="slots"><span data-slot="1" class="on">1</span><span data-slot="2">2</span><span data-slot="3">3</span></div></div>
-    <div id="ammo-box"><span id="ammo">30</span><span class="sep">/</span><span id="reserve">120</span><div id="reload" hidden>RECARREGANDO</div></div>
+    <div id="health-box" class="frame">
+      <div class="label">VIDA</div>
+      <div class="bar"><div id="health-fill" class="fill"></div></div>
+      <div id="health" class="num">100</div>
+    </div>
+    <div id="ammo-box" class="frame right">
+      <div class="num" id="ammo">030</div>
+      <div class="bar"><div id="ammo-fill" class="fill"></div></div>
+      <div class="label"><span id="weapon-name">Fuzil R-47</span> · reserva <span id="reserve">120</span></div>
+      <div id="slots"><span data-slot="1" class="on">1</span><span data-slot="2">2</span><span data-slot="3">3</span></div>
+      <div id="reload" hidden>RECARREGANDO</div>
+    </div>
+    <div id="notice" hidden><div class="kicker" id="notice-kicker"></div><div class="title" id="notice-title"></div></div>
+    <svg id="stance" viewBox="0 0 24 32" aria-hidden="true"><circle cx="12" cy="5" r="3.2"/><path id="stance-body" d="M9 10h6l1 9h-2l-1 11h-2l-1-11H8z"/></svg>
     <div id="stats"><b id="fps">0</b> FPS · <span id="ms">0</span> ms · pior <span id="worst">0</span> ms<br><span id="calls">0</span> desenhos · <span id="tris">0</span> triângulos · <span id="res"></span></div>
   </div>
 
@@ -27,7 +40,7 @@
     <div class="card">
       <p class="kicker">Etapa 1 · Sensação de tiro</p>
       <h1>Strike Force <span>BR</span></h1>
-      <p class="map">Mapa: Porto (fim de tarde)</p>
+      <p class="map">Mapa: Porto (anoitecer)</p>
       <button id="play" disabled>Carregando…</button>
       <p id="hint" class="hint"></p>
       <ul class="keys">

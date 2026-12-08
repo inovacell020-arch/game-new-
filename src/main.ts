@@ -9,10 +9,11 @@ import { Arsenal } from './game/arsenal';
 import { Effects } from './game/effects';
 import { Sfx } from './game/audio';
 import { Destructibles } from './world/destructibles';
+import { lampEffects } from './world/lighting';
 import { applyPreset, CUSTOM, loadSettings, matchPreset, PRESETS, RANGES, SHADOW_RES, type PresetName, type Settings } from './core/settings';
 
 const $ = (id: string) => document.getElementById(id)!;
-const STORAGE_KEY = 'sfbr-graficos-v2'; // v2: novos padrões de desempenho
+const STORAGE_KEY = 'sfbr-graficos-v3'; // v3: Porto ao anoitecer (novos padrões de luz)
 
 function readStorage() { try { return localStorage.getItem(STORAGE_KEY); } catch { return null; } }
 function save(s: Settings) { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(s)); } catch { /* opcional */ } }
@@ -24,6 +25,8 @@ const settings = loadSettings(readStorage());
 const gfx = new Graphics($('app'), settings);
 const level = buildLevel();
 gfx.scene.add(level.root);
+gfx.scene.add(lampEffects(level.lamps).group);
+gfx.setFog(level.look.fogColor, level.look.fogDensity);
 level.colliders.push(...(await addSigns(level.root)));
 const physics = new PhysicsWorld(level.colliders, level.spawns[0].clone());
 const sfx = new Sfx();
@@ -36,16 +39,26 @@ destructibles.playerBox = () => {
   const f = physics.player.feet, r = PLAYER.radius;
   return playerBox.set(new THREE.Vector3(f.x - r, f.y, f.z - r), new THREE.Vector3(f.x + r, f.y + physics.player.height, f.z + r));
 };
+const blastFlash = $('blast');
 destructibles.onBreak = (e) => {
-  effects.burst(e);
   const dist = e.center.distanceTo(gfx.camera.position);
+  if (e.kind === 'explosion') {
+    effects.explosion(e.center);
+    sfx.explosion(dist);
+    // tremor proporcional à distância e clarão na tela inteira
+    weapon.recoil.trauma = Math.min(1, weapon.recoil.trauma + Math.max(0, 1.1 - dist / 22));
+    const a = Math.max(0.12, 0.5 - dist / 60);
+    blastFlash.animate([{ opacity: a }, { opacity: 0 }], { duration: 160, easing: 'ease-out' });
+    return;
+  }
+  effects.burst(e);
   if (e.kind === 'glass') sfx.impact('glass', dist);
   else sfx.breakSound(e.kind === 'crate' ? 'wood' : 'barrel', dist);
 };
 // tilintar da cápsula ao bater no chão (só as que caem perto)
 effects.shells.onBounce = (p) => { if (p.distanceToSquared(gfx.camera.position) < 100) sfx.shell(); };
 const weapon = new Arsenal({
-  camera: gfx.camera, physics, effects, sfx, destructibles,
+  camera: gfx.camera, viewCamera: gfx.viewCamera, physics, effects, sfx, destructibles,
   surfaces: level.surfaces, noDecal: level.approxColliders,
 });
 gfx.setShadowRes(settings.shadowRes);
@@ -104,6 +117,7 @@ const play = $('play') as HTMLButtonElement;
 
 function setPlaying(on: boolean) {
   menu.hidden = on;
+  if (on && !greeted) { greeted = true; notice('Treino livre · Porto ao anoitecer', 'Barris vermelhos explodem'); }
   document.body.classList.toggle('playing', on);
   if (!on) { keys.clear(); weapon.setTrigger(false); }
 }
@@ -168,7 +182,14 @@ addEventListener('wheel', (e) => {
 weapon.onShot = (def) => { pitch = Math.min(1.5, pitch + def.kickPitch * 0.3); };
 
 // ---------- Visual de cinema
-function applyCinematic() { document.body.classList.toggle('cinematic', settings.cinematic); }
+function applyCinematic() {
+  document.body.classList.toggle('cinematic', settings.cinematic);
+  // cor de filme do mapa (variáveis lidas pelo CSS)
+  const l = level.look, st = document.body.style;
+  st.setProperty('--grade', `saturate(${l.saturate}) contrast(${l.contrast}) brightness(${l.brightness})`);
+  st.setProperty('--tint', l.tint); st.setProperty('--tint-opacity', String(l.tintOpacity));
+  st.setProperty('--vignette', String(l.vignette));
+}
 {
   // granulado: uma textura de ruído gerada uma vez
   const c = document.createElement('canvas'); c.width = c.height = 128;
@@ -180,17 +201,33 @@ function applyCinematic() { document.body.classList.toggle('cinematic', settings
 applyCinematic();
 
 // ---------- HUD
-let hudAmmo = -1, hudReserve = -1, hudReload = false, hudWeapon = '';
+let hudAmmo = -1, hudReserve = -1, hudReload = false, hudWeapon = '', hudCrouch = false;
+
+/** aviso no centro-topo (some sozinho) */
+function notice(kicker: string, title: string) {
+  const n = $('notice');
+  $('notice-kicker').textContent = kicker; $('notice-title').textContent = title;
+  n.hidden = false;
+  n.style.animation = 'none'; void n.offsetWidth; n.style.animation = ''; // reinicia a animação
+}
+let greeted = false;
 function updateHud() {
   const s = weapon.state;
+  const crouch = physics.player.height < PLAYER.stand - 0.2;
+  if (crouch !== hudCrouch) document.body.classList.toggle('crouching', (hudCrouch = crouch));
   if (weapon.current !== hudWeapon) {
-    hudWeapon = weapon.current;
+    hudWeapon = weapon.current; hudAmmo = -1; // a barra depende do tamanho do pente
     $('weapon-name').textContent = weapon.def.name;
     for (const el of $('slots').children) el.classList.toggle('on', Number((el as HTMLElement).dataset.slot) === weapon.def.slot);
   }
-  if (s.ammo !== hudAmmo) $('ammo').textContent = String((hudAmmo = s.ammo));
+  if (s.ammo !== hudAmmo) {
+    hudAmmo = s.ammo;
+    $('ammo').textContent = String(s.ammo).padStart(3, '0');
+    $('ammo-fill').style.setProperty('--fill', String(s.ammo / weapon.def.magSize));
+    $('ammo-box').classList.toggle('empty', s.ammo === 0);
+  }
   if (s.reserve !== hudReserve) $('reserve').textContent = String((hudReserve = s.reserve));
-  if (s.reloading !== hudReload) { $('reload').hidden = !(hudReload = s.reloading); document.body.classList.toggle('reloading', hudReload && settings.preset !== 'Baixo'); }
+  if (s.reloading !== hudReload) $('reload').hidden = !(hudReload = s.reloading);
 }
 
 // ---------- Loop
@@ -231,6 +268,9 @@ gfx.renderer.setAnimationLoop((now) => {
   effects.update(dt);
   look = { dx: 0, dy: 0 };
   updateHud();
+  // recarga: o mundo desfoca (entra e sai em ~150 ms); no Baixo fica sem, para poupar
+  const blurTarget = weapon.state.reloading && settings.preset !== 'Baixo' ? 1 : 0;
+  gfx.reloadBlur += THREE.MathUtils.clamp(blurTarget - gfx.reloadBlur, -dt / 0.15, dt / 0.15);
   if (gfx.render(dt, rawDt * 1000)) showSize();
 
   frames++; acc += rawDt; worst = Math.max(worst, rawDt); // estatística usa o tempo real

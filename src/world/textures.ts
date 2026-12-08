@@ -222,17 +222,19 @@ export function bulletHole(): THREE.CanvasTexture {
 
 /** Clarão do cano: estrela aditiva. */
 export function flashTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas'); c.width = c.height = 128;
+  // estrela de 6 pontas (3 longas, 3 curtas): núcleo branco-quente, borda laranja
+  const c = document.createElement('canvas'); c.width = c.height = 256;
   const g = c.getContext('2d')!;
-  g.translate(64, 64);
+  g.translate(128, 128);
   for (let i = 0; i < 6; i++) {
     g.rotate(Math.PI / 3);
-    const grd = g.createLinearGradient(0, 0, 60, 0);
-    grd.addColorStop(0, 'rgba(255,240,200,1)'); grd.addColorStop(1, 'rgba(255,140,40,0)');
-    g.fillStyle = grd; g.beginPath(); g.moveTo(0, -7); g.lineTo(60, 0); g.lineTo(0, 7); g.fill();
+    const len = i % 2 ? 78 : 124, w = i % 2 ? 11 : 15;
+    const grd = g.createLinearGradient(0, 0, len, 0);
+    grd.addColorStop(0, 'rgba(255,244,208,1)'); grd.addColorStop(0.35, 'rgba(255,190,90,0.9)'); grd.addColorStop(1, 'rgba(255,160,64,0)');
+    g.fillStyle = grd; g.beginPath(); g.moveTo(0, -w); g.lineTo(len, 0); g.lineTo(0, w); g.fill();
   }
-  const core = g.createRadialGradient(0, 0, 0, 0, 0, 30);
-  core.addColorStop(0, 'rgba(255,255,240,1)'); core.addColorStop(1, 'rgba(255,170,60,0)');
-  g.fillStyle = core; g.beginPath(); g.arc(0, 0, 30, 0, Math.PI * 2); g.fill();
+  const core = g.createRadialGradient(0, 0, 0, 0, 0, 58);
+  core.addColorStop(0, 'rgba(255,255,244,1)'); core.addColorStop(0.4, 'rgba(255,244,208,0.85)'); core.addColorStop(1, 'rgba(255,160,64,0)');
+  g.fillStyle = core; g.beginPath(); g.arc(0, 0, 58, 0, Math.PI * 2); g.fill();
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }

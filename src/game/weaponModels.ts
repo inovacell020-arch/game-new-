@@ -59,7 +59,7 @@ function rifle(): WeaponModel {
   add(box(0.05, 0.085, 0.13), m.poly, 0, -0.025, 0.33);         // coronha
   adder(slide)(box(0.02, 0.02, 0.04), m.steel, 0.035, 0.015, 0.05); // alavanca de manejo
   group.scale.setScalar(0.68);
-  return { group, muzzle: new THREE.Vector3(0, 0.012, -0.66), ejector: new THREE.Vector3(0.04, 0.02, 0.02), slide, mag, rest: new THREE.Vector3(0.2, -0.2, -0.4), kickBack: 0.045 };
+  return { group, muzzle: new THREE.Vector3(0, 0.012, -0.66), ejector: new THREE.Vector3(0.04, 0.02, 0.02), slide, mag, rest: new THREE.Vector3(0.15, -0.145, -0.4), kickBack: 0.045 };
 }
 
 function shotgun(): WeaponModel {
@@ -77,7 +77,7 @@ function shotgun(): WeaponModel {
   add(box(0.052, 0.1, 0.02), m.dark, 0, -0.065, 0.455, -0.12);  // soleira
   add(box(0.006, 0.04, 0.06), m.dark, 0, -0.06, 0.06);          // guarda-mato
   group.scale.setScalar(0.64);
-  return { group, muzzle: new THREE.Vector3(0, 0.022, -0.78), ejector: new THREE.Vector3(0.04, 0.02, -0.02), slide, mag: null, rest: new THREE.Vector3(0.19, -0.21, -0.36), kickBack: 0.11 };
+  return { group, muzzle: new THREE.Vector3(0, 0.022, -0.78), ejector: new THREE.Vector3(0.04, 0.02, -0.02), slide, mag: null, rest: new THREE.Vector3(0.14, -0.15, -0.36), kickBack: 0.11 };
 }
 
 function pistol(): WeaponModel {
@@ -95,7 +95,7 @@ function pistol(): WeaponModel {
   adder(mag)(box(0.026, 0.01, 0.044), m.dark, 0, -0.13, 0.055, -0.22); // base do carregador
   add(box(0.006, 0.026, 0.05), m.dark, 0, -0.03, -0.01);        // guarda-mato
   group.scale.setScalar(0.8);
-  return { group, muzzle: new THREE.Vector3(0, 0.02, -0.15), ejector: new THREE.Vector3(0.02, 0.03, -0.02), slide, mag, rest: new THREE.Vector3(0.17, -0.17, -0.34), kickBack: 0.03 };
+  return { group, muzzle: new THREE.Vector3(0, 0.02, -0.15), ejector: new THREE.Vector3(0.02, 0.03, -0.02), slide, mag, rest: new THREE.Vector3(0.12, -0.12, -0.34), kickBack: 0.03 };
 }
 
 export function buildWeaponModel(id: WeaponId): WeaponModel {
