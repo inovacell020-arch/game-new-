@@ -207,13 +207,18 @@ export class Sfx {
     if (g) {
       // rajada: o eco do tiro anterior cede lugar ao novo (senão vira um chiado só)
       if (own && g instanceof GainNode) {
+        // o seu tiro: estampido cheio nos primeiros 0,16 s e a cauda ao ar livre cai
+        // (mais seco e socado, sem embolar numa rajada)
+        const v = g.gain.value;
+        g.gain.setValueAtTime(v, t + 0.16);
+        g.gain.setTargetAtTime(v * 0.3, t + 0.16, 0.12);
         const prev = this.lastOwn;
         if (prev) { prev.gain.setTargetAtTime(prev.gain.value * 0.35, t, 0.03); }
         this.lastOwn = g;
       }
       if (far > 0) this.play(heavy ? 'far-heavy' : 'far-light', t, out, far * 1.3, rate) || this.play('far-light', t, out, far * 1.3, rate);
       // o próprio tiro: pancada grave no peito (gravação de microfone não pega)
-      if (own && id !== 'suppressed') this.tone(t, (heavy ? 95 : 140) * rate, 38, heavy ? 0.22 : 0.12, heavy ? 0.9 : 0.55, 'sine', 0.2);
+      if (own && id !== 'suppressed') { this.tone(t, (heavy ? 95 : 140) * rate, 38, heavy ? 0.22 : 0.14, heavy ? 1.1 : 0.75, 'sine', 0.15); this.burst(t, 0.03, 'lowpass', 400, 0.7, heavy ? 0.9 : 0.6, 0); }
       if (own) this.mechanics(id, t);
       return;
     }
@@ -425,6 +430,17 @@ export class Sfx {
     f.setValueAtTime(Math.max(300, 20000 * (1 - amount) ** 3), t + 0.03);
     f.exponentialRampToValueAtTime(20000, t + 0.6 + amount * 2.6);
     if (amount > 0.3) this.tone(t + 0.04, 3600, 3500, 0.8 + amount * 2.2, 0.06 * amount, 'sine', 0);
+  }
+
+  /** impacto do locutor de abates (nível 1 a 5): pancada grave + brilho metálico */
+  sting(level: number) {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime, k = 0.5 + level * 0.12;
+    this.tone(t, 120, 38, 0.5 + level * 0.08, 0.7 * k, 'sine', 0.4);
+    this.burst(t, 0.08, 'lowpass', 900, 0.7, 0.5 * k, 0.6);
+    // acorde de sino (quintas) que sobe com o nível
+    const base = 440 * Math.pow(2, (level - 1) / 12 * 2);
+    for (const r of [1, 1.5, 2]) this.tone(t + 0.02, base * r, base * r * 0.995, 0.9 + level * 0.15, 0.06 * k, 'triangle', 0.8);
   }
 
   shell() {

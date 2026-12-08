@@ -182,6 +182,8 @@ test('bots: acertar um bot de perto elimina e ele volta 30 s depois', async ({ p
   await expect.poll(() => page.evaluate('window.__sfbr.combat.kills'), { timeout: 1_000 }).toBeGreaterThanOrEqual(1);
   expect(await page.evaluate('window.__sfbr.combat.bots[0].respawnIn')).toBeGreaterThan(20);
   await expect(page.locator('#kills')).not.toHaveText('0');
+  // locutor: o primeiro abate da partida aparece na tela
+  await expect(page.locator('#callout')).toHaveText(/Primeiro abate|Na cabeça/);
   expect(errors).toEqual([]);
 });
 

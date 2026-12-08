@@ -60,3 +60,14 @@ impactos, granada de luz/fumaça, recarga) é sintetizado no código (`src/game/
   soltos; como este repositório é público, não foi usado.
 - Explosões do OpenGameArt achadas eram CC-BY ou CC-BY-SA, então preferimos fazer as
   explosões a partir das gravações CC0 acima.
+
+## Referências só de estudo (nada copiado)
+
+- Vídeo de sons de armas de um jogo de tiro clássico (enviado pelo jogador): analisado
+  quadro a quadro e no espectro. Conclusões aplicadas: tiro do próprio jogador mais
+  seco e socado (estampido cheio ~0,16 s, cauda curta), bastante grave, clarão de 1
+  quadro por tiro. Os sons do vídeo têm direitos da desenvolvedora: não foram usados.
+- Vídeo de frases de locutor de servidor modificado (abate duplo, sequência, tiro na
+  cabeça...): virou o locutor próprio do jogo (`src/game/announcer.ts`), com frases em
+  português criadas para o jogo, voz do sistema (Web Speech) e impacto sintetizado.
+  Tempo de tela copiado só como medida: entra em ~0,27 s, fica ~1,6 s, sai em ~0,27 s.
