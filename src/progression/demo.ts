@@ -1,6 +1,6 @@
 // Página de teste das patentes: tabela das 90 insígnias e simulador de partida.
 
-import { RANKS, XP_RULES, loadProgress, rankBadge, rankInfo, reportLeave, reportMatchEnd, saveProgress, showPendingRankUp, type MatchResult } from './index';
+import { RANKS, XP_RULES, newProgress, loadProgress, rankBadge, rankInfo, reportLeave, reportMatchEnd, saveProgress, showPendingRankUp, type MatchResult } from './index';
 
 const css = `
 :root{--ink:#f3ede2;--muted:#a8a294;--accent:#f2b233;--line:rgba(255,255,255,.14)}
@@ -66,22 +66,33 @@ function render(): void {
   kills.type = 'number'; kills.min = '0'; kills.max = '99'; kills.value = '8';
   const lm = t('label', '', 'Minutos'); lm.append(minutes);
   const lk = t('label', '', 'Abates'); lk.append(kills);
+  const heads = document.createElement('input');
+  heads.type = 'number'; heads.min = '0'; heads.max = '99'; heads.value = '3';
+  const lh = t('label', '', 'Na cabeça'); lh.append(heads);
+  const acc = document.createElement('input');
+  acc.type = 'number'; acc.min = '0'; acc.max = '100'; acc.value = '35';
+  const la = t('label', '', 'Precisão %'); la.append(acc);
+  const place = document.createElement('input');
+  place.type = 'number'; place.min = '1'; place.max = '10'; place.value = '2';
+  const lp = t('label', '', 'Posição (de 10)'); lp.append(place);
   const play = (result: MatchResult) => () => {
-    reportMatchEnd({ result, secondsPlayed: Number(minutes.value) * 60, kills: Number(kills.value), objectives: 0 });
+    reportMatchEnd({ result, secondsPlayed: Number(minutes.value) * 60, kills: Number(kills.value), headshots: Number(heads.value),
+      objectives: 0, shotsFired: 100, shotsHit: Number(acc.value), place: Number(place.value), players: 10 });
     render(); showPendingRankUp(document.body);
   };
   const btn = (label: string, fn: () => void, cls = '') => { const b = t('button', cls, label) as HTMLButtonElement; b.type = 'button'; b.onclick = fn; return b; };
-  sim.append(lm, lk, btn('Vitória', play('win')), btn('Empate', play('draw')), btn('Derrota', play('loss')),
+  sim.append(lm, lk, lh, la, lp, btn('Vitória', play('win')), btn('Empate', play('draw')), btn('Derrota', play('loss')),
     btn('Abandonar partida', () => { reportLeave(); render(); showPendingRankUp(document.body); }, 'leave'),
     btn('+500.000 XP (teste)', () => { const q = loadProgress(); const before = rankInfo(q.xp).level; q.xp += 500_000;
-      q.pending = { kind: 'match', xp: { base: 500_000, bonus: 0, total: 500_000, firstWin: false }, fromLevel: before, toLevel: rankInfo(q.xp).level };
+      q.pending = { kind: 'match', xp: { base: 500_000, bonus: 0, total: 500_000, firstWin: false, perf: { kills: 0, assists: 0, headshots: 0, objectives: 0, accuracy: 0, place: 0 } }, fromLevel: before, toLevel: rankInfo(q.xp).level };
       saveProgress(q); render(); showPendingRankUp(document.body); }),
-    btn('Zerar', () => { saveProgress({ xp: 0, firstWinDay: '', pending: null }); render(); }));
+    btn('Zerar', () => { saveProgress(newProgress()); render(); }));
   root.append(sim);
 
   root.append(t('p', 'rules',
     `XP por partida: ${XP_RULES.perMinute} por minuto (até ${XP_RULES.maxMinutes} min) × vitória 1 / empate 0,75 / derrota 0,5. `
-    + `Bônus: ${XP_RULES.perKill} por abate e ${XP_RULES.perObjective} por objetivo (até ${XP_RULES.maxBonus}). Primeira vitória do dia: tempo ×${XP_RULES.firstWinMultiplier}. `
+    + `Desempenho: ${XP_RULES.perKill} por abate, +${XP_RULES.perHeadshot} se na cabeça, ${XP_RULES.perAssist} por assistência, ${XP_RULES.perObjective} por objetivo, `
+    + `precisão até ${XP_RULES.maxAccuracy} (com ${XP_RULES.minShotsForAccuracy}+ tiros), 1º do placar ${XP_RULES.mvp} e 2º/3º ${XP_RULES.top3} (total até ${XP_RULES.maxBonus}). Primeira vitória do dia: tempo ×${XP_RULES.firstWinMultiplier}. `
     + `Abandonar: não ganha nada e perde ${XP_RULES.leavePenalty} XP, sem cair de patente.`));
 
   let group = '';

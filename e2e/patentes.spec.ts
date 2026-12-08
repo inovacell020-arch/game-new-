@@ -14,11 +14,13 @@ test('patentes: vitória sobe de patente e abandono tira XP', async ({ page }) =
   await expect(page.locator('.cell')).toHaveCount(90);
   await expect(page.locator('.rank-name')).toHaveText('Novato');
 
-  await page.getByRole('button', { name: 'Vitória' }).click(); // 15 min, 8 abates, 1ª do dia: 1880 XP
+  await page.getByRole('button', { name: 'Vitória' }).click(); // 15 min, 8 abates, 3 na cabeça, 35% precisão, 2º lugar, 1ª do dia: 1980 XP
   const dlg = page.getByRole('dialog', { name: 'Nova patente' });
   await expect(dlg).toBeVisible();
   await expect(dlg).toContainText('Recruta de 2ª Classe');
-  await expect(dlg).toContainText('+1.880 XP');
+  await expect(dlg).toContainText('+1.980 XP');
+  await expect(dlg).toContainText('tiros na cabeça 15');
+  await expect(dlg).toContainText('posição no placar 50');
   await page.keyboard.press('Enter');
   await expect(dlg).toHaveCount(0);
   await expect(page.locator('.rank-name')).toHaveText('Recruta de 2ª Classe');
@@ -28,7 +30,7 @@ test('patentes: vitória sobe de patente e abandono tira XP', async ({ page }) =
   await expect(st).toContainText('PARTIDA ABANDONADA');
   await expect(st).toContainText('−450 XP');
   await expect(page.locator('.rank-name')).toHaveText('Recruta de 2ª Classe'); // não cai
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('sfbr-progresso-v1')!).xp)).toBe(1430);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('sfbr-progresso-v1')!).xp)).toBe(1530);
   await page.keyboard.press('Escape'); // o aviso pequeno não segura o teclado
   await expect(st).toHaveCount(1);
   // duas subidas seguidas: só uma tela aberta por vez

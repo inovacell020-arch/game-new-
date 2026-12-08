@@ -4,7 +4,7 @@
 import { RANKS } from './ranks';
 import { rankBadge } from './insignia';
 import { loadProgress, takePending, type PendingEvent } from './store';
-import { rankInfo, XP_RULES } from './xp';
+import { PERF_KEYS, PERF_LABELS, rankInfo, XP_RULES } from './xp';
 
 const CSS = `
 .sfbr-rk-veil{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:radial-gradient(ellipse at center,rgba(20,16,8,.72),rgba(0,0,0,.92));
@@ -73,7 +73,11 @@ export function showEvent(host: HTMLElement, ev: PendingEvent, xpNow: number): (
   }
   if (ev.kind === 'match') {
     card.append(el(doc, 'div', 'sfbr-rk-xp', `+${fmt(ev.xp.total)} XP`));
-    const parts = [`tempo ${fmt(ev.xp.base)}`, `desempenho ${fmt(ev.xp.bonus)}`];
+    const parts = [`tempo ${fmt(ev.xp.base)}`];
+    for (const k of PERF_KEYS) if (ev.xp.perf[k] > 0) parts.push(`${PERF_LABELS[k].toLowerCase()} ${fmt(ev.xp.perf[k])}`);
+    const raw = PERF_KEYS.reduce((a, k) => a + ev.xp.perf[k], 0);
+    if (raw === 0 && ev.xp.bonus > 0) parts.push(`desempenho ${fmt(ev.xp.bonus)}`); // dado salvo antes do detalhe
+    else if (raw > ev.xp.bonus) parts.push(`bônus limitado a ${fmt(XP_RULES.maxBonus)} por partida`);
     if (ev.xp.firstWin) parts.push(`1ª vitória do dia ×${XP_RULES.firstWinMultiplier}`);
     card.append(el(doc, 'div', 'sfbr-rk-row', parts.join(' · ')));
   } else {

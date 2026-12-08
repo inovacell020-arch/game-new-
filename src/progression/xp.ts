@@ -10,9 +10,32 @@ export interface MatchReport {
   /** segundos que o jogador ficou na partida */
   secondsPlayed: number;
   kills?: number;
+  assists?: number;
+  /** abates com tiro na cabeça (contam também em kills) */
+  headshots?: number;
   /** bomba plantada/desarmada, refém resgatado etc. */
   objectives?: number;
+  shotsFired?: number;
+  shotsHit?: number;
+  /** posição no placar (1 = melhor) e total de jogadores na partida */
+  place?: number;
+  players?: number;
 }
+
+/** XP de cada parte do desempenho. */
+export interface Perf {
+  kills: number;
+  assists: number;
+  headshots: number;
+  objectives: number;
+  accuracy: number;
+  place: number;
+}
+
+export const PERF_KEYS = ['kills', 'assists', 'headshots', 'objectives', 'accuracy', 'place'] as const;
+export const PERF_LABELS: Record<keyof Perf, string> = {
+  kills: 'Abates', assists: 'Assistências', headshots: 'Tiros na cabeça', objectives: 'Objetivos', accuracy: 'Precisão', place: 'Posição no placar',
+};
 
 export const XP_RULES = Object.freeze({
   perMinute: 60,
@@ -20,8 +43,16 @@ export const XP_RULES = Object.freeze({
   maxMinutes: 20,
   factor: { win: 1, draw: 0.75, loss: 0.5 } as Record<MatchResult, number>,
   perKill: 10,
+  perAssist: 5,
+  perHeadshot: 5,
   perObjective: 50,
-  maxBonus: 400,
+  /** precisão só conta com pelo menos esse número de tiros; vale até 100 XP (100% de acerto) */
+  minShotsForAccuracy: 20,
+  maxAccuracy: 100,
+  /** 1º do placar (MVP) e 2º/3º, só com 4+ jogadores */
+  mvp: 100,
+  top3: 50,
+  maxBonus: 600,
   /** primeira vitória do dia multiplica a parte do tempo */
   firstWinMultiplier: 2,
   /** XP perdido ao abandonar uma partida em andamento */
@@ -33,6 +64,8 @@ export interface MatchXp {
   bonus: number;
   firstWin: boolean;
   total: number;
+  /** de onde veio o bônus (antes do teto) */
+  perf: Perf;
 }
 
 /** Número inteiro e finito, preso entre min e max (entrada ruim vira min). */
@@ -46,9 +79,20 @@ export function matchXp(r: MatchReport, firstWinToday: boolean): MatchXp {
   const minutes = Math.min(XP_RULES.maxMinutes, Math.max(0, Number.isFinite(r.secondsPlayed) ? r.secondsPlayed : 0) / 60);
   const firstWin = r.result === 'win' && firstWinToday;
   const base = Math.round(minutes * XP_RULES.perMinute * factor * (firstWin ? XP_RULES.firstWinMultiplier : 1));
-  const raw = clampInt(r.kills, 0, 1000) * XP_RULES.perKill + clampInt(r.objectives, 0, 1000) * XP_RULES.perObjective;
+  const kills = clampInt(r.kills, 0, 1000);
+  const shots = clampInt(r.shotsFired, 0, 1e6), hits = Math.min(shots, clampInt(r.shotsHit, 0, 1e6));
+  const players = clampInt(r.players, 0, 64), place = clampInt(r.place, 0, 64);
+  const perf: Perf = {
+    kills: kills * XP_RULES.perKill,
+    assists: clampInt(r.assists, 0, 1000) * XP_RULES.perAssist,
+    headshots: Math.min(kills, clampInt(r.headshots, 0, 1000)) * XP_RULES.perHeadshot,
+    objectives: clampInt(r.objectives, 0, 1000) * XP_RULES.perObjective,
+    accuracy: shots >= XP_RULES.minShotsForAccuracy ? Math.round((hits / shots) * XP_RULES.maxAccuracy) : 0,
+    place: players >= 4 && place >= 1 && place <= players ? (place === 1 ? XP_RULES.mvp : place <= 3 ? XP_RULES.top3 : 0) : 0,
+  };
+  const raw = PERF_KEYS.reduce((sum, k) => sum + perf[k], 0);
   const bonus = Math.min(XP_RULES.maxBonus, raw);
-  return { base, bonus, firstWin, total: base + bonus };
+  return { base, bonus, firstWin, total: base + bonus, perf };
 }
 
 /** Patente de quem tem esse XP total. */
