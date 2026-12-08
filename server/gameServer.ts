@@ -34,6 +34,8 @@ export class GameServer {
   private matches = new Map<number, Match>();
   private seq = 0;
   accountCheck: AccountCheck | null = null;
+  /** duração das partidas em minutos (null = a do modo); para testar o fim da partida */
+  matchMinutes: number | null = null;
 
   constructor(readonly now: () => number = () => Date.now()) {}
 
@@ -167,7 +169,7 @@ export class GameServer {
     const map = loadMap(r.mapId);
     if (!map || !isOnlineMode(r.mode)) { reply({ t: 'error', msg: 'Esse mapa ainda está em construção.' }); return; }
     const seat = (p: Player, side: Side) => ({ id: p.id, name: p.name, level: p.level, side });
-    const match = new Match(r.id, r.mode, map, [...r.teamA.map((p) => seat(p, 'A')), ...r.teamB.map((p) => seat(p, 'B'))], this.matchHost);
+    const match = new Match(r.id, r.mode, map, [...r.teamA.map((p) => seat(p, 'A')), ...r.teamB.map((p) => seat(p, 'B'))], this.matchHost, this.matchMinutes ?? undefined);
     this.matches.set(r.id, match);
     this.rooms = this.rooms.map((x) => (x.id === r.id ? { ...x, playing: true } : x));
     this.changed();

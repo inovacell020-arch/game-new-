@@ -157,7 +157,11 @@ const online = launch && new URLSearchParams(location.search).get('online') === 
     finished: (end, me, result) => finishOnline(end.board.length, me, result),
   })
   : null;
-if (online) { combat.enabled = false; combat.remote = true; }
+if (online) {
+  combat.enabled = false; combat.remote = true;
+  const k = document.querySelector('#menu .kicker');
+  if (k) k.textContent = `Online · ${launch!.mode === 'tdm' ? 'Equipe vs Equipe' : 'Todos contra Todos'} · sala ${launch!.roomId}`;
+}
 function readKey(k: string) { try { return localStorage.getItem(k); } catch { return null; } }
 // armas escolhidas no Armazém do lobby
 const weapon = new Arsenal({

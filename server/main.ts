@@ -33,6 +33,8 @@ if (!existsSync(join(ROOT, 'lobby.html'))) {
 }
 
 const game = new GameServer();
+// SFBR_MINUTOS=1 deixa as partidas com 1 minuto (bom para testar o fim)
+if (Number(process.env.SFBR_MINUTOS) > 0) game.matchMinutes = Math.min(60, Number(process.env.SFBR_MINUTOS));
 
 /** rotas extras /api/* (a thread de contas pluga cadastro/login/amigos aqui) */
 export type ApiRoute = (req: IncomingMessage, res: ServerResponse) => boolean | Promise<boolean>;

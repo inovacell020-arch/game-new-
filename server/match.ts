@@ -68,10 +68,10 @@ export class Match {
   private tmp = new THREE.Vector3();
   private ray = new THREE.Ray();
 
-  constructor(readonly roomId: number, readonly mode: OnlineMode, readonly map: ServerMap, seats: Seat[], private host: MatchHost) {
+  constructor(readonly roomId: number, readonly mode: OnlineMode, readonly map: ServerMap, seats: Seat[], private host: MatchHost, minutes: number = MATCH_RULES[mode].minutes) {
     for (const s of seats) this.players.set(s.id, new MP(s));
     this.startedAt = host.now();
-    this.endsAt = this.startedAt + MATCH_RULES[mode].minutes * 60_000;
+    this.endsAt = this.startedAt + minutes * 60_000;
     this.scoreLimit = MATCH_RULES[mode].score;
     this.nades = new GrenadeSim(map.solid, map.bounds);
     this.lastTick = this.startedAt;
