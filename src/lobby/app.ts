@@ -4,6 +4,7 @@
 
 import { catalogEntry, type CatalogEntry, type WeaponClass } from '../core/catalog';
 import { loadLoadout, MAX_GRENADES, saveLoadout, type Loadout } from '../core/loadout';
+import { PROGRESS_KEY, loadProgress, rankBadge, rankInfo, showPendingRankUp } from '../progression';
 import { applyPreset, loadSettings, matchPreset, PRESETS, RANGES, type PresetName, type Settings } from '../core/settings';
 import { CHARACTERS, MAPS, MODES, MY_ID, characterById, findPlayer, createMockRooms, isFull, mapById, mapsForMode, modeById, roomCount, type GameMap, type ModeId, type Player, type Room } from './data';
 import { h, toast, trustedSvg } from './dom';
@@ -68,12 +69,15 @@ export class Lobby {
     }
     addEventListener('keydown', this.onKey);
     this.renderAll();
+    // voltou de uma partida: mostra XP ganho ou a nova patente (o módulo limpa sozinho)
+    showPendingRankUp(root);
+    addEventListener('storage', this.onStorage);
   }
 
   // ---------- atalhos de estado
 
   private character() { return characterById(this.profile.characterId) ?? CHARACTERS[0]; }
-  private me(): Player { return { id: MY_ID, name: this.profile.name, level: this.profile.level, ready: false }; }
+  private me(): Player { return { id: MY_ID, name: this.profile.name, level: rankInfo(loadProgress().xp).level, ready: false }; }
   private myRoom(): Room | undefined { return this.rooms.find((r) => r.id === this.roomId); }
 
   private saveProfile(): void { write(PROFILE_KEY, saveProfile(this.profile)); }
@@ -83,6 +87,9 @@ export class Lobby {
     this.panel = p;
     this.renderLayer();
   }
+
+  /** XP mudou em outra aba (ex.: partida aberta ao lado): atualiza o nível na barra de cima. */
+  private onStorage = (e: StorageEvent): void => { if (e.key === PROGRESS_KEY) this.renderTop(); };
 
   private onKey = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape') return;
@@ -102,14 +109,15 @@ export class Lobby {
 
   private renderTop(): void {
     const p = this.profile;
-    const xp = (p.level * 37) % 100; // barra de experiência de exemplo
+    const rank = rankInfo(loadProgress().xp);
+    const tip = rank.next ? `${rank.name} · faltam ${rank.xpToNext.toLocaleString('pt-BR')} XP para ${rank.next.name}` : `${rank.name} · patente máxima`;
     this.el.top.replaceChildren(
       h('div', { class: 'brand' }, h('b', {}, 'STRIKE FORCE'), h('span', {}, 'BR')),
-      h('button', { class: 'profile', title: 'Mudar apelido nas configurações', onclick: () => this.open('settings') },
-        h('span', { class: 'avatar' }, p.name.slice(0, 1).toUpperCase()),
+      h('button', { class: 'profile', title: tip, 'aria-label': `Perfil de ${p.name}: ${tip}`, onclick: () => this.open('settings') },
+        trustedSvg(rankBadge(rank.level, 38), 'avatar badge'),
         h('span', { class: 'who' },
           h('b', {}, p.name),
-          h('span', { class: 'lvl' }, `NÍVEL ${p.level}`, h('i', { style: `--x:${xp}%` })))),
+          h('span', { class: 'lvl' }, `${rank.name.toUpperCase()} · NÍVEL ${rank.level}`, h('i', { style: `--x:${Math.round(rank.progress * 100)}%` })))),
       h('div', { class: 'spacer' }),
       h('div', { class: 'coins', title: 'Moedas (exemplo)' }, h('span', { class: 'coin' }), p.coins.toLocaleString('pt-BR')),
       h('button', { class: 'icon-btn', 'aria-label': 'Configurações', title: 'Configurações', onclick: () => this.open('settings') }, gearIcon()),
@@ -407,7 +415,7 @@ export class Lobby {
         const p = list[i];
         if (!p) return h('div', { class: 'slot empty' }, 'vaga livre');
         return h('div', { class: `slot${p.id === MY_ID ? ' me' : ''}` },
-          h('span', { class: 'lv' }, String(p.level)),
+          h('span', { class: 'lv', title: `Nível ${p.level}` }, trustedSvg(rankBadge(p.level, 20), 'badge')),
           h('span', { class: 'pn' }, p.name),
           p.id === r.host ? h('em', { class: 'tag host' }, 'DONO') : h('em', { class: `tag ${p.ready ? 'ok' : ''}` }, p.ready ? 'PRONTO' : 'ESPERANDO'));
       }));
@@ -624,6 +632,7 @@ export class Lobby {
   dispose(): void {
     this.clearTimers();
     removeEventListener('keydown', this.onKey);
+    removeEventListener('storage', this.onStorage);
     this.preview?.dispose();
   }
 }

@@ -37,8 +37,8 @@ test('lobby: lista de salas e configurações salvas para o jogo', async ({ page
 
   await page.getByRole('button', { name: 'Configurações' }).click();
   await page.getByRole('button', { name: 'Alto' }).click();
-  await page.getByLabel('Apelido').fill('Biel');
-  await page.getByLabel('Apelido').press('Tab');
+  await page.getByRole('textbox', { name: 'Apelido' }).fill('Biel');
+  await page.getByRole('textbox', { name: 'Apelido' }).press('Tab');
   await page.reload();
   await expect(page.locator('.who b')).toHaveText('Biel');
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('sfbr-graficos-v3') ?? '{}'));

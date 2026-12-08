@@ -119,7 +119,7 @@ describe('perfil', () => {
     const p = loadProfile(JSON.stringify({ name: 'ok', characterId: 'nao-existe', mode: 'bomb', mapId: 'vila-aurora', level: 999 }));
     expect(p.name).toBe(DEFAULT_PROFILE.name); // "ok" tem 2 letras
     expect(p.characterId).toBe(DEFAULT_PROFILE.characterId);
-    expect(p.level).toBe(DEFAULT_PROFILE.level);
+    expect(p).not.toHaveProperty('level'); // nível vem das patentes
     expect(p.mode).toBe('bomb');
     expect(mapById(p.mapId)!.modes).toContain('bomb'); // vila-aurora não tem bomba: trocou
   });
