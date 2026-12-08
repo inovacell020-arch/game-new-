@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { WeaponState } from '../core/weaponState';
-import { WEAPONS, WEAPON_ORDER, type WeaponDef, type WeaponId } from '../core/weapons';
+import { WEAPONS, WEAPON_ORDER, zoneDamage, type WeaponDef, type WeaponId } from '../core/weapons';
+import type { HitZone } from '../core/bots';
 import { Recoil } from '../core/recoil';
 import type { PhysicsWorld } from '../core/physics';
 import type { Destructibles } from '../world/destructibles';
@@ -29,6 +30,16 @@ export interface ArsenalDeps {
   surfaces: ReadonlyMap<THREE.Box3, Surface>;
   /** colisores que só aproximam a forma: sem marca de tiro */
   noDecal: ReadonlySet<THREE.Box3>;
+  /** alvos vivos (bots): o raio testa as partes do corpo */
+  targets?: (ray: THREE.Ray, maxDist: number) => TargetHit | null;
+}
+
+export interface TargetHit {
+  distance: number;
+  point: THREE.Vector3;
+  zone: HitZone;
+  /** aplica o dano; retorna true se matou */
+  apply(damage: number, from: THREE.Vector3): boolean;
 }
 
 export class Arsenal {
@@ -57,6 +68,9 @@ export class Arsenal {
   shotsFired = 0;
   /** chamado a cada disparo (subida permanente da mira fica com quem chama) */
   onShot: (def: WeaponDef) => void = () => {};
+  /** acertou um alvo (marcador de acerto, aviso de abate) */
+  onHit: (zone: HitZone, killed: boolean, point: THREE.Vector3) => void = () => {};
+  private ray = new THREE.Ray();
   private v = new THREE.Vector3();
   private dir = new THREE.Vector3();
   private origin = new THREE.Vector3();
@@ -103,6 +117,19 @@ export class Arsenal {
     if (!on) this.dryLatch = false;
   }
 
+  /** reaparecer: todas as armas cheias, volta para o fuzil */
+  refill() {
+    for (const s of Object.values(this.states)) s.refill();
+    this.trigger = false; this.dryLatch = false; this.reloadStage = 0;
+    this.pending = null; this.lower = 0;
+    if (this.current !== 'rifle') {
+      this.models[this.current].group.visible = false;
+      this.previous = this.current; this.current = 'rifle';
+      this.models.rifle.group.visible = true;
+      this.attachFlash();
+    }
+  }
+
   reload() { if (!this.pending && this.state.reload()) this.reloadStage = 0; }
 
   select(id: WeaponId) {
@@ -141,6 +168,14 @@ export class Arsenal {
       const r = spread * Math.sqrt(Math.random()), a = Math.random() * Math.PI * 2;
       this.dir.set(Math.cos(a) * r, Math.sin(a) * r, -1).normalize().applyQuaternion(this.quat);
       const hit = this.d.physics.raycast(this.origin, this.dir, def.range);
+      // alvo na frente da parede? (a parede protege quem está atrás dela)
+      const t = this.d.targets?.(this.ray.set(this.origin, this.dir), hit ? hit.distance : def.range);
+      if (t) {
+        const killed = t.apply(zoneDamage(this.current, t.zone), this.origin);
+        this.d.effects.blood(t.point, this.dir);
+        this.onHit(t.zone, killed, t.point);
+        continue;
+      }
       if (!hit) continue;
       const surface: Surface = hit.box ? this.d.surfaces.get(hit.box) ?? 'concrete' : 'concrete';
       this.d.effects.impact(surface, hit.point, hit.normal);

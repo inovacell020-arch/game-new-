@@ -10,11 +10,11 @@ type Game = {
   keys: Set<string>;
 };
 
-async function start(page: Page) {
+async function start(page: Page, url = '/?bots=0') {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto('/');
+  await page.goto(url);
   await expect(page.locator('#play')).toBeEnabled({ timeout: 60_000 });
   await page.locator('#play').click();
   await expect(page.locator('body')).toHaveClass(/playing/);
@@ -112,6 +112,31 @@ test('tiro de escopeta quebra a caixa mais próxima', async ({ page }) => {
   await fire(page, 300);
   await expect.poll(() => page.evaluate('window.__sfbr.destructibles.has(window.__target)'), { timeout: 15_000 }).toBe(false);
   expect(await page.evaluate('window.__sfbr.level.colliders.length')).toBe(before - 1);
+  expect(errors).toEqual([]);
+});
+
+test('bots: acertar um bot de perto elimina e ele volta 30 s depois', async ({ page }) => {
+  const errors = await start(page, '/');
+  // coloca o bot Alfa parado bem na frente do jogador e mira no peito
+  await page.evaluate(`(() => {
+    const g = window.__sfbr, p = g.physics.player.feet, bot = g.combat.bots[0];
+    g.combat.bots[1].damage(1000); // o outro fica fora (morto) durante o teste
+    g.combat.playerHealth.hp = 1e6; // o jogador não morre no meio do teste
+    // ponto livre do mapa a uns 6 m do jogador
+    const spot = [...g.combat.waypoints].sort((a, b) => Math.abs(a.distanceTo(p) - 6) - Math.abs(b.distanceTo(p) - 6))[0];
+    bot.body.feet.copy(spot); bot.body.prevFeet.copy(spot);
+    // o bot se mexe (anda de lado): a mira acompanha o peito dele a cada quadro
+    const aim = () => {
+      const c = g.gfx.camera.position, t = bot.body.feet;
+      g.setLook(Math.atan2(-(t.x - c.x), -(t.z - c.z)), Math.atan2(t.y + 1.15 - c.y, Math.hypot(t.x - c.x, t.z - c.z)));
+      if (bot.alive) requestAnimationFrame(aim);
+    };
+    aim();
+  })()`);
+  await fire(page, 1500);
+  await expect.poll(() => page.evaluate('window.__sfbr.combat.kills'), { timeout: 20_000 }).toBeGreaterThanOrEqual(1);
+  expect(await page.evaluate('window.__sfbr.combat.bots[0].respawnIn')).toBeGreaterThan(20);
+  await expect(page.locator('#kills')).not.toHaveText('0');
   expect(errors).toEqual([]);
 });
 

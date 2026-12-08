@@ -15,8 +15,13 @@
 
   <div id="blast" aria-hidden="true"></div>
   <div id="cine" aria-hidden="true"><div id="tint"></div><div id="vig"></div><div id="grain"></div></div>
+  <div id="hurt" aria-hidden="true"></div>
   <div id="hud" aria-hidden="true">
     <div id="crosshair"></div>
+    <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
+    <div id="dmg"></div>
+    <div id="score">ABATES <b id="kills">0</b> · MORTES <b id="deaths">0</b></div>
+    <div id="death" hidden><div class="title">ELIMINADO</div><div id="death-sub"></div></div>
     <div id="health-box" class="frame">
       <div class="label">VIDA</div>
       <div class="bar"><div id="health-fill" class="fill"></div></div>
@@ -38,7 +43,7 @@
 
   <section id="menu">
     <div class="card">
-      <p class="kicker">Etapa 1 · Sensação de tiro</p>
+      <p class="kicker">Treino · 2 bots inimigos</p>
       <h1>Strike Force <span>BR</span></h1>
       <p class="map">Mapa: Porto (anoitecer)</p>
       <button id="play" disabled>Carregando…</button>

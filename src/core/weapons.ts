@@ -44,4 +44,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   },
 };
 
+/** dano por parte do corpo (multiplica o dano da arma); a cabeça depende da arma */
+export const ZONE_MULT = { torso: 1, arm: 0.75, leg: 0.7 } as const;
+export const HEAD_MULT: Record<WeaponId, number> = { rifle: 2.5, shotgun: 1.6, pistol: 2.2 };
+
+export function zoneDamage(id: WeaponId, zone: 'head' | 'torso' | 'arm' | 'leg') {
+  return WEAPONS[id].damage * (zone === 'head' ? HEAD_MULT[id] : ZONE_MULT[zone]);
+}
+
 export const WEAPON_ORDER: WeaponId[] = ['rifle', 'shotgun', 'pistol'];

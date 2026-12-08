@@ -132,6 +132,11 @@ export class Effects {
     }
   }
 
+  /** acerto num inimigo: borrifo escuro curto (discreto) */
+  blood(p: THREE.Vector3, dir: THREE.Vector3) {
+    for (let i = 0; i < 6; i++) this.dust.spawn({ pos: p, vel: this.cone(dir, 0.5, 2.5), color: 0x4a0c0c, size: rnd(0.06, 0.12), life: rnd(0.25, 0.45), gravity: 4, drag: 3, grow: 0.3, alpha: 0.8 });
+  }
+
   /** objeto destrutível quebrou */
   burst(e: BreakEvent) {
     const { center, size, dir } = e;
