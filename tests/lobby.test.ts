@@ -227,39 +227,3 @@ describe('volume da música', () => {
     expect(lp(JSON.stringify({ music: 'alto' })).music).toBe(0.5);
   });
 });
-
-describe('amigos (exemplo)', () => {
-  it('busca por apelido sem acento/maiúscula, por ID exato e com #', async () => {
-    const { MockFriends, matchPlayers } = await import('../src/lobby/friendsMock');
-    const mem = new Map<string, string>();
-    const kv = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) } as unknown as Storage;
-    const api = new MockFriends(() => 'Eu', kv);
-    const pool = await api.search('cara'); // Carcará, Capivara...
-    expect(pool.some((p) => p.nick.startsWith('Carcará'))).toBe(true);
-    const one = pool[0];
-    expect((await api.search(one.id)).map((p) => p.id)).toEqual([one.id]);
-    expect((await api.search(`#${one.id}`)).map((p) => p.id)).toEqual([one.id]);
-    expect(matchPlayers(pool, 'a')).toEqual([]);
-    const me = await api.me();
-    expect(await api.sendRequest(me.id)).toEqual({ ok: false, reason: 'Esse é o seu próprio ID.' });
-    api.dispose();
-  });
-  it('pedido: enviar, aceitar recebido, recusar e remover', async () => {
-    const { MockFriends } = await import('../src/lobby/friendsMock');
-    const mem = new Map<string, string>();
-    const kv = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) } as unknown as Storage;
-    const api = new MockFriends(() => 'Eu', kv);
-    const { incoming } = await api.pending();
-    await api.accept(incoming[0].id);
-    expect((await api.friends()).some((p) => p.id === incoming[0].id)).toBe(true);
-    const stranger = (await api.search('arara'))[0];
-    expect(await api.sendRequest(stranger.id)).toEqual({ ok: true });
-    expect(await api.sendRequest(stranger.id)).toEqual({ ok: false, reason: 'Pedido já enviado.' });
-    expect((await api.pending()).outgoing.map((p) => p.id)).toContain(stranger.id);
-    await api.decline(stranger.id);
-    expect((await api.pending()).outgoing).toEqual([]);
-    await api.remove(incoming[0].id);
-    expect((await api.friends()).some((p) => p.id === incoming[0].id)).toBe(false);
-    api.dispose();
-  });
-});

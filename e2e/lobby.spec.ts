@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 // Lobby no navegador: abre sem erro, cria sala, entra pela lista, salva configurações
 // e o botão de iniciar leva ao jogo com mapa, modo e sala no endereço.
