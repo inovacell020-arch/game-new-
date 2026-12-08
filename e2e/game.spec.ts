@@ -1,4 +1,5 @@
-import { test, expect, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 // Testes no navegador de verdade: o jogo abre, renderiza, anda, atira e
 // não vaza memória da placa de vídeo.
