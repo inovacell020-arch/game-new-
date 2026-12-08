@@ -18,6 +18,7 @@ import { Combat, PLAYER_RESPAWN } from './game/combat';
 import { yawTo } from './core/bots';
 import { loadProgress, rankInfo, reportLeave, reportMatchEnd, type MatchResult } from './progression';
 import { OnlineGame } from './game/online';
+import { Minimap } from './game/minimap';
 import { NetClient } from './net/client';
 import { readLaunch } from './lobby/launch';
 import { loadProfile, PROFILE_KEY } from './lobby/profile';
@@ -130,6 +131,10 @@ const combat = new Combat({
   },
 });
 gfx.scene.add(combat.views.root);
+// ---------- Mini mapa (inimigo aparece quando atira)
+const minimap = new Minimap(level.bounds, level.colliders, level.sites, level.voids);
+$('hud').append(minimap.el);
+combat.onEnemyShot = (key, from) => minimap.ping(key, from.x, from.z);
 // ---------- Voltar ao lobby (casinha do topo)
 // O treino contra bots ainda não tem fim de partida: sair conta como o fim dele e dá
 // XP pelo tempo e pelos abates (vitória se abateu mais do que morreu). Quando houver
@@ -180,11 +185,13 @@ const online = launch && new URLSearchParams(location.search).get('online') === 
     showNade: (id, from, vel) => { const g = GRENADES[id]; if (g) spawnNade(g, from, vel); },
     confirmedHit: (zone, killed, shot) => { countHit(zone, killed, shot); showHitmarker(zone, killed); if (killed) $('kills').textContent = String(combat.kills); },
     notice: (k, t) => notice(k, t),
+    enemyShot: (id, from) => minimap.ping(id, from.x, from.z),
     finished: (end, me, result) => finishOnline(end.board.length, me, result),
   })
   : null;
 if (online) {
   combat.enabled = false; combat.remote = true;
+  minimap.allies = () => online.allies();
   const k = document.querySelector('#menu .kicker');
   if (k) k.textContent = `Online · ${launch!.mode === 'tdm' ? 'Equipe vs Equipe' : 'Todos contra Todos'} · sala ${launch!.roomId}`;
 }
@@ -567,6 +574,7 @@ gfx.renderer.setAnimationLoop((now) => {
   if (v !== hudVeil) veil.style.opacity = String((hudVeil = v) * 0.92);
   look = { dx: 0, dy: 0 };
   updateHud();
+  if (playing || online) minimap.update(rawDt, feet.x, feet.z, yaw);
   // recarga: o mundo desfoca (entra e sai em ~150 ms); no Baixo fica sem, para poupar
   const blurTarget = weapon.state.reloading && settings.preset !== 'Baixo' ? 1 : 0;
   gfx.reloadBlur += THREE.MathUtils.clamp(blurTarget - gfx.reloadBlur, -dt / 0.15, dt / 0.15);
@@ -592,4 +600,4 @@ if (online) {
 }
 
 // Gancho para testes automáticos (Playwright) e depuração
-Object.assign(window, { __sfbr: { online, physics, weapon, grenadeSim, destructibles, effects, level, combat, settings, gfx, keys, setLook: (y: number, p: number) => { yaw = y; pitch = p; } } });
+Object.assign(window, { __sfbr: { online, minimap, physics, weapon, grenadeSim, destructibles, effects, level, combat, settings, gfx, keys, setLook: (y: number, p: number) => { yaw = y; pitch = p; } } });

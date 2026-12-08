@@ -51,6 +51,8 @@ export interface Level {
   look: MapLook;
   /** céu e sol do mapa; null = usa o sol das configurações (Porto) */
   sky: MapSky | null;
+  /** vãos/quedas (desenhados escuros no mini mapa) */
+  voids?: THREE.Box3[];
 }
 
 export interface BombSite { id: 'A' | 'B'; box: THREE.Box3 }

@@ -88,6 +88,8 @@ export interface OnlineDeps {
   /** confirmação de acerto do servidor (marcador na mira) */
   confirmedHit(zone: HitZone, killed: boolean, shot: number): void;
   notice(kicker: string, title: string): void;
+  /** inimigo atirou sem supressor (o mini mapa mostra onde) */
+  enemyShot?(id: string, from: THREE.Vector3): void;
   /** fim da partida: o jogo dá o XP e volta ao lobby */
   finished(end: Extract<ServerMsg, { t: 'end' }>, me: ScoreLine | undefined, result: 'win' | 'draw' | 'loss'): void;
 }
@@ -254,6 +256,8 @@ export class OnlineGame {
     this.d.sfx.shot(shotSound(def), from.distanceTo(eye), from);
     const r = this.remotes.get(id);
     if (r) r.firedThisFrame = true;
+    // com supressor o tiro não entrega a posição no mini mapa
+    if (r && !def.suppressed && this.isEnemy(r.info)) this.d.enemyShot?.(id, from);
     const muzzle = from.clone().addScaledVector(d, 0.9);
     this.d.effects.muzzle(muzzle, d, false);
     if (!def.suppressed) this.d.effects.flash(muzzle, 6, 0.05, 6, 0xffa850);
@@ -295,6 +299,13 @@ export class OnlineGame {
     if (best && this.current) this.current.hits.push({ id: best.id, d: vec(ray.direction, r3) });
     return best;
   };
+
+  /** aliados vivos (mini mapa): posição e para onde olham */
+  *allies(): Generator<{ x: number; z: number; yaw: number }> {
+    for (const r of this.remotes.values()) {
+      if (r.alive && r.frames.length && !this.isEnemy(r.info)) yield { x: r.feet.x, z: r.feet.z, yaw: r.yaw };
+    }
+  }
 
   /** cada quadro: anda com os outros, manda nossa posição e os tiros */
   update(dt: number, me: { yaw: number; pitch: number; weapon: string }) {

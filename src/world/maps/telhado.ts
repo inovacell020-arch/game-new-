@@ -61,8 +61,12 @@ export function buildTelhado(): Level {
   // fundo dos becos e fundo em volta (escuro, longe)
   b.box(0, -DROP - 0.5, 0, 2 * SX + 120, 0.5, 2 * SZ + 120, m.abyss, 10, false);
   // vãos: colisor invisível rente ao chão (bots não andam por ali; nada o atinge de pé)
-  const gapBox = (x0: number, x1: number, z0: number, z1: number) =>
-    b.addCollider(new THREE.Box3(new THREE.Vector3(x0, -0.5, z0), new THREE.Vector3(x1, 0.06, z1)), 'concrete', true);
+  const voids: THREE.Box3[] = []; // o mini mapa desenha os vãos escuros
+  const gapBox = (x0: number, x1: number, z0: number, z1: number) => {
+    const box = new THREE.Box3(new THREE.Vector3(x0, -0.5, z0), new THREE.Vector3(x1, 0.06, z1));
+    voids.push(box);
+    b.addCollider(box, 'concrete', true);
+  };
   // --- Parapeitos (1,25 m) em volta de cada telhado, com vãos onde chegam as pontes
   /** parapeito ao longo de uma borda, pulando as aberturas [a,b] */
   const parapet = (fixed: number, alongX: boolean, from: number, to: number, openings: [number, number][] = []) => {
@@ -223,6 +227,7 @@ export function buildTelhado(): Level {
   const sites = [b.site('A', 15, -14, 6, 6, 0.12), b.site('B', -17.5, 16, 4, 4)];
   const V = (x: number, z: number) => new THREE.Vector3(x, 0, z);
   return assemble(b, {
+    voids,
     id: 'telhado', name: 'Telhado Norte', mood: 'Telhado Norte à noite',
     spawns: [V(10, 22), V(-24, -12), V(24, -6), V(-24, 5), V(-14, -22)],
     teamSpawns: { a: [V(4, 22.5), V(7, 22.5), V(16, 22.5), V(20, 22.5), V(24, 22.5)], b: [V(-27, -22.5), V(-20, -22.5), V(-17, -22.5), V(-14, -22.5), V(-27, -14)] },

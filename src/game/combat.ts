@@ -51,6 +51,8 @@ export class Combat {
   /** segundos até o jogador voltar (0 = vivo) */
   respawnIn = 0;
   lastKiller = '';
+  /** um bot atirou (o mini mapa mostra onde) */
+  onEnemyShot: ((key: string, from: THREE.Vector3) => void) | null = null;
   private world: BotWorld;
   private view: PlayerView = { eye: new THREE.Vector3(), feet: new THREE.Vector3(), alive: true, speed: 0, crouched: false };
   private ray = new THREE.Ray();
@@ -225,6 +227,7 @@ export class Combat {
 
   private botShot(b: Bot, from: THREE.Vector3, dir: THREE.Vector3, hit: boolean, damage: number) {
     const eye = this.d.camera.position;
+    this.onEnemyShot?.(b.name, from);
     this.d.sfx.shot('rifle', from.distanceTo(eye), from);
     this.d.effects.muzzle(from, dir, false);
     this.d.effects.flash(from, 5, 0.05, 6, 0xffa850);
