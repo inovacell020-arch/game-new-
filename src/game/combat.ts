@@ -223,7 +223,7 @@ export class Combat {
 
   private botShot(b: Bot, from: THREE.Vector3, dir: THREE.Vector3, hit: boolean, damage: number) {
     const eye = this.d.camera.position;
-    this.d.sfx.shot('rifle', from.distanceTo(eye));
+    this.d.sfx.shot('rifle', from.distanceTo(eye), from);
     this.d.effects.muzzle(from, dir, false);
     this.d.effects.flash(from, 5, 0.05, 6, 0xffa850);
     // a visão do bot é checada poucas vezes por segundo: confere de novo na hora do tiro
@@ -232,13 +232,13 @@ export class Combat {
     this.ray.set(from, dir);
     const near = this.ray.distanceToPoint(eye);
     const along = this.tmp.copy(eye).sub(from).dot(dir);
-    if (near < 1.5 && along > 0) this.d.sfx.whiz(near);
+    if (near < 1.5 && along > 0) this.d.sfx.whiz(near, this.tmp.copy(from).addScaledVector(dir, along));
     const w = this.d.physics.raycast(from, dir, 120);
     if (w) {
       const surface = w.box ? this.d.surfaces.get(w.box) ?? 'concrete' : 'concrete';
       this.d.effects.impact(surface, w.point, w.normal);
       const dist = w.point.distanceTo(eye);
-      if (dist < 25) this.d.sfx.impact(surface, dist);
+      if (dist < 25) this.d.sfx.impact(surface, dist, w.point);
     }
   }
 

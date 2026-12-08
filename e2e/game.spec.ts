@@ -239,3 +239,21 @@ test('menu: Jogar, Controles, Configurações e Escolher time', async ({ page })
   await expect(page.locator('#team-now')).toHaveText('Serpentes', { timeout: 60_000 });
   expect(errors).toEqual([]);
 });
+
+test('sons gravados carregam e tocam sem erro (tiro, explosão, de longe)', async ({ page }) => {
+  const errors = await start(page);
+  // todos os grupos de som gravado decodificados no navegador
+  await expect.poll(() => page.evaluate(() => {
+    const s = (window as unknown as { __sfbr: { sfx: { has(k: string): boolean } } }).__sfbr.sfx;
+    return ['pistol', 'heavy-pistol', 'smg', 'rifle', 'mg', 'shotgun', 'sniper', 'far-light', 'far-heavy', 'explosion', 'explosion-far'].filter((k) => !s.has(k));
+  }), { timeout: 20_000 }).toEqual([]);
+  await fire(page, 600);
+  await page.evaluate(() => {
+    const { sfx, gfx } = (window as unknown as { __sfbr: { sfx: { shot(id: string, d?: number, p?: unknown): void; explosion(d: number, p?: unknown): void; whiz(n: number, p?: unknown): void }; gfx: { camera: { position: { clone(): { x: number; addScalar(n: number): unknown } } } } } }).__sfbr;
+    const far = gfx.camera.position.clone(); far.x += 80;
+    for (const id of ['pistol', 'heavy-pistol', 'smg', 'rifle', 'mg', 'shotgun', 'shotgun-auto', 'sniper', 'suppressed']) { sfx.shot(id); sfx.shot(id, 12, far); sfx.shot(id, 80, far); }
+    sfx.explosion(4, far); sfx.explosion(70, far); sfx.whiz(0.5, far);
+  });
+  await page.waitForTimeout(800);
+  expect(errors).toEqual([]);
+});
