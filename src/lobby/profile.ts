@@ -15,10 +15,12 @@ export interface Profile {
   characterId: string;
   mode: ModeId;
   mapId: string;
+  /** volume da música do lobby, 0 a 1 */
+  music: number;
 }
 
 export const DEFAULT_PROFILE: Profile = {
-  name: 'Jogador', coins: 1250, characterId: CHARACTERS[0].id, mode: 'tdm', mapId: MAPS[0].id,
+  name: 'Jogador', coins: 1250, characterId: CHARACTERS[0].id, mode: 'tdm', mapId: MAPS[0].id, music: 0.5,
 };
 
 /** Limpa o apelido. Devolve null se não for válido. */
@@ -39,6 +41,7 @@ export function loadProfile(raw: string | null): Profile {
   if (typeof o.characterId === 'string' && CHARACTERS.some((c) => c.id === o.characterId)) out.characterId = o.characterId;
   if (typeof o.mode === 'string' && MODES.some((m) => m.id === o.mode)) out.mode = o.mode as ModeId;
   if (typeof o.mapId === 'string' && mapById(o.mapId)) out.mapId = o.mapId;
+  if (typeof o.music === 'number' && Number.isFinite(o.music)) out.music = Math.min(1, Math.max(0, o.music));
   // mapa salvo pode não ter o modo salvo (ex.: dados antigos): volta para um mapa que tenha
   if (!mapById(out.mapId)!.modes.includes(out.mode)) out.mapId = MAPS.find((m) => m.modes.includes(out.mode))!.id;
   return out;
@@ -46,5 +49,5 @@ export function loadProfile(raw: string | null): Profile {
 
 /** O que vai para o localStorage (moedas não: virão do servidor). */
 export function saveProfile(p: Profile): string {
-  return JSON.stringify({ name: p.name, characterId: p.characterId, mode: p.mode, mapId: p.mapId });
+  return JSON.stringify({ name: p.name, characterId: p.characterId, mode: p.mode, mapId: p.mapId, music: p.music });
 }

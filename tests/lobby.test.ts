@@ -217,3 +217,13 @@ describe('loja (em breve)', () => {
     expect(new Set(SKINS.map((k) => k.id)).size).toBe(SKINS.length);
   });
 });
+
+describe('volume da música', () => {
+  it('padrão 50%, salva e valida', async () => {
+    const { loadProfile: lp, saveProfile: sp } = await import('../src/lobby/profile');
+    expect(lp(null).music).toBe(0.5);
+    expect(lp(sp({ ...lp(null), music: 0.2 })).music).toBe(0.2);
+    expect(lp(JSON.stringify({ music: 7 })).music).toBe(1);
+    expect(lp(JSON.stringify({ music: 'alto' })).music).toBe(0.5);
+  });
+});

@@ -15,6 +15,7 @@ import { CharacterPreview } from './preview';
 import { cleanName, loadProfile, NAME_MAX, PROFILE_KEY, saveProfile, type Profile } from './profile';
 import { changeRoomMap, createRoom, filterRooms, joinRoom, leaveAll, quickMatch, ROOM_NAME_MAX, setReady, type RoomFilter } from './rooms';
 import { mapThumbSvg } from './thumbs';
+import { LobbyMusic } from './music';
 import { CR_RULES, CURRENCY, RARITY, RENT_DAYS, SELL_RATE, SKINS, crForMatch, weaponPrice, type Skin } from './shop';
 
 /** Mesma chave que o jogo usa (src/main.ts). Se o jogo mudar a versão, mude aqui também. */
@@ -41,6 +42,8 @@ export class Lobby {
   private loadout: Loadout = loadLoadout();
   /** grenadeSlot: espaço de granada escolhido na faixa de cima, ou -1 (automático: primeiro vazio) */
   /** lastClick: última arma clicada pelo jogador (o 2º clique nela equipa; a escolhida automaticamente não) */
+  private readonly music: LobbyMusic;
+  private lastMusic = 0.5;
   private shop: { tab: 'armas' | 'skins' | 'ganhar'; cls: WeaponClass; selected: string } = { tab: 'armas', cls: 'rifle', selected: 'rifle' };
   private armory: { cls: WeaponClass; selected: string; grenadeSlot: number; lastClick: string } = { cls: 'rifle', selected: '', grenadeSlot: -1, lastClick: '' };
 
@@ -56,6 +59,8 @@ export class Lobby {
 
   constructor(root: HTMLElement) {
     root.classList.add('lobby');
+    this.music = new LobbyMusic(this.profile.music);
+    if (this.profile.music > 0) this.lastMusic = this.profile.music;
     this.buildCharBar();
     root.append(
       h('div', { class: 'bg' }), this.el.stage, h('div', { class: 'vignette' }),
@@ -126,6 +131,8 @@ export class Lobby {
           h('span', { class: 'lvl' }, `${rank.name.toUpperCase()} · NÍVEL ${rank.level}`, h('i', { style: `--x:${Math.round(rank.progress * 100)}%` })))),
       h('div', { class: 'spacer' }),
       h('button', { class: 'coins', title: `${CURRENCY.name} (${CURRENCY.short}): ganhos jogando. Abrir loja`, 'aria-label': `${p.coins} ${CURRENCY.name}. Abrir loja`, onclick: () => this.open('shop') }, h('span', { class: 'coin' }), p.coins.toLocaleString('pt-BR')),
+      h('button', { class: 'icon-btn', 'aria-label': p.music > 0 ? 'Música: desligar' : 'Música: ligar', title: p.music > 0 ? 'Desligar música' : 'Ligar música',
+        onclick: () => this.setMusic(p.music > 0 ? 0 : this.lastMusic) }, speakerIcon(p.music > 0)),
       h('button', { class: 'icon-btn', 'aria-label': 'Configurações', title: 'Configurações', onclick: () => this.open('settings') }, gearIcon()),
     );
   }
@@ -825,6 +832,7 @@ export class Lobby {
       s.preset === 'Personalizado' ? h('p', { class: 'muted' }, 'Personalizado (ajustado no painel G dentro do jogo).') : null,
       h('label', {}, 'Campo de visão', fov),
       h('label', {}, 'Sensibilidade do mouse', sens),
+      h('label', {}, 'Volume da música do lobby', slider(Math.round(this.profile.music * 100), 0, 100, 1, (v) => (v ? `${v}%` : 'mudo'), (v) => { this.setMusic(v / 100); })),
       h('label', { class: 'check' }, cine, 'Visual de cinema (cor de filme, vinheta e granulado)'),
       h('p', { class: 'muted' }, 'Tudo aqui vale também dentro do jogo.'))]);
   }
@@ -834,7 +842,30 @@ export class Lobby {
     removeEventListener('keydown', this.onKey);
     removeEventListener('storage', this.onStorage);
     this.preview?.dispose();
+    this.music.dispose();
   }
+
+  private setMusic(v: number): void {
+    if (v > 0) this.lastMusic = v;
+    this.profile.music = v; this.saveProfile();
+    this.music.setVolume(v);
+    this.renderTop();
+  }
+}
+
+function speakerIcon(on: boolean): SVGSVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('width', '20'); svg.setAttribute('height', '20');
+  const path = (d: string, fill: boolean) => {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    el.setAttribute('d', d);
+    el.setAttribute('fill', fill ? 'currentColor' : 'none');
+    if (!fill) { el.setAttribute('stroke', 'currentColor'); el.setAttribute('stroke-width', '2'); el.setAttribute('stroke-linecap', 'round'); }
+    svg.append(el);
+  };
+  path('M4 9h4l5-4v14l-5-4H4z', true);
+  if (on) { path('M16 9a4 4 0 0 1 0 6', false); path('M18.5 6.5a7.5 7.5 0 0 1 0 11', false); } else path('M16 9l5 6M21 9l-5 6', false);
+  return svg;
 }
 
 const DICE = 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm3 3.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm8 8a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm-4-4a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z';

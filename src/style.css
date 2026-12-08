@@ -106,6 +106,8 @@ body.scoped #crosshair, body.aiming #crosshair { opacity: 0; }
 
 /* Sair da partida: listras diagonais correndo (animação) e cantos angulados, no estilo do lobby */
 /* casinha do topo: sempre por cima de tudo (HUD, menu, tela de morte) */
+/* casinha só aparece com o menu aberto (Esc); durante a partida some */
+body:has(#menu[hidden]) #home { display: none; }
 .home-btn { position: fixed; top: 14px; left: 18px; z-index: 50; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px 0 7px;
   font: 700 13px 'Chakra Petch', sans-serif; letter-spacing: .1em; text-transform: uppercase; text-decoration: none; color: var(--ink);
   background: rgba(16,18,20,.62); border: 1px solid rgba(242,178,51,.75); border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.45);
