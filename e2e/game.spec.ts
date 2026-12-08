@@ -201,9 +201,10 @@ test('trocar qualidade não quebra nem vaza memória', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test('casinha no topo: sempre visível e volta ao lobby dando o XP do treino', async ({ page }) => {
+test('casinha no topo: some na partida, aparece no Esc e volta ao lobby dando o XP do treino', async ({ page }) => {
   const errors = await start(page, '/');
-  await expect(page.locator('#home')).toBeVisible();
+  // durante a partida a casinha some (pedido do jogador); aparece com o menu (Esc)
+  await expect(page.locator('#home')).toBeHidden();
   await page.evaluate(`(() => { const c = window.__sfbr.combat; c.kills = 2; })()`);
   // Esc solta o mouse no navegador de verdade; no de teste é preciso pedir
   await page.evaluate('document.exitPointerLock()');

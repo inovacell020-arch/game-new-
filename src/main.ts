@@ -326,21 +326,11 @@ weapon.onShot = (def) => {
 };
 
 // ---------- Visual de cinema
+// A cor de filme do mapa (saturação, contraste, tinta, vinheta, granulado) é uma
+// conta no fim de cada pixel (graphics.setGrade): em CSS por cima do canvas custava ~60% do quadro.
 function applyCinematic() {
   document.body.classList.toggle('cinematic', settings.cinematic);
-  // cor de filme do mapa (variáveis lidas pelo CSS)
-  const l = level.look, st = document.body.style;
-  st.setProperty('--grade', `saturate(${l.saturate}) contrast(${l.contrast}) brightness(${l.brightness})`);
-  st.setProperty('--tint', l.tint); st.setProperty('--tint-opacity', String(l.tintOpacity));
-  st.setProperty('--vignette', String(l.vignette));
-}
-{
-  // granulado: uma textura de ruído gerada uma vez
-  const c = document.createElement('canvas'); c.width = c.height = 128;
-  const g = c.getContext('2d')!, img = g.createImageData(128, 128);
-  for (let i = 0; i < img.data.length; i += 4) { const v = Math.random() * 255; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
-  g.putImageData(img, 0, 0);
-  $('grain').style.backgroundImage = `url(${c.toDataURL()})`;
+  gfx.setGrade(settings.cinematic ? level.look : null);
 }
 applyCinematic();
 
@@ -365,8 +355,8 @@ function updateHud() {
     $('health-fill').style.setProperty('--fill', String(f));
     $('health-box').classList.toggle('low', f < 0.35);
     // pouca vida: a imagem perde cor e as bordas ficam vermelhas
-    // filtro só com pouca vida (filtro de CSS na tela inteira custa um pouco a cada quadro)
     document.body.classList.toggle('lowhp', f < 0.6);
+    // filtro só com pouca vida (filtro de CSS na tela inteira custa um pouco a cada quadro)
     document.body.style.setProperty('--life-sat', String(f < 0.6 ? 0.25 + (f / 0.6) * 0.75 : 1));
     $('hurt').style.opacity = String(f < 0.6 ? (1 - f / 0.6) * 0.85 : 0);
   }

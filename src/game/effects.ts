@@ -226,8 +226,9 @@ export class Effects {
   motes(center: THREE.Vector3, dt: number, on: boolean) {
     if (!on) return;
     this.motesT += dt;
-    while (this.motesT > 0.08) {
-      this.motesT -= 0.08;
+    // poucas e grandes o bastante para ver (cada ponto custa na tela toda)
+    while (this.motesT > 0.2) {
+      this.motesT -= 0.2;
       const pos = new THREE.Vector3(center.x + rnd(-8, 8), rnd(0.3, 4), center.z + rnd(-8, 8));
       this.dust.spawn({ pos, vel: new THREE.Vector3(rnd(-0.1, 0.1), rnd(-0.03, 0.05), rnd(-0.1, 0.1)), color: C(0xffe2b8), size: rnd(0.012, 0.022), life: rnd(4, 7), gravity: 0, drag: 0, alpha: 0.5 });
     }
