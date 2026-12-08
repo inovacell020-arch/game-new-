@@ -217,7 +217,8 @@ function ironSights(k: Kit, zRear: number, zFront: number, y: number, f: Finish 
  * frente, então dá para olhar através dela quando mira de perto.
  * y = topo do trilho; retorna a altura do centro da janela.
  */
-function redDot(k: Kit, z: number, y: number) {
+// Ainda não usada: fica pronta para a personalização de mira (por enquanto só alça e massa).
+export function redDot(k: Kit, z: number, y: number) {
   const W = 0.036, H = 0.028, T = 0.0045, D = 0.022;
   const by = y + 0.006;                       // topo da base
   const cy = by + H / 2;                      // centro da janela
@@ -235,7 +236,7 @@ function redDot(k: Kit, z: number, y: number) {
 }
 
 /** distância do olho mirando: holográfica bem perto (janela grande), alça e massa um pouco mais longe */
-const AIM_HOLO = 0.072;
+export const AIM_HOLO = 0.072;
 const AIM_IRON = 0.15;
 const AIM_PISTOL = 0.2;
 
@@ -377,10 +378,9 @@ const BUILDERS: Record<string, Builder> = {
     k.put(profile([[0.24, 0.03], [0.36, 0.036], [0.4, 0.04], [0.4, -0.085], [0.37, -0.085], [0.3, -0.02], [0.24, -0.012]], 0.04, [slot(0.3, 0.36, -0.005, 0.02)]), 'tan');
     k.put(box(0.044, 0.13, 0.012, 0.004), 'rubber', 0, -0.022, 0.405);
     k.put(box(0.03, 0.008, 0.03, 0.002), 'black', 0, 0.03, 0.12, 0, 0, 0, 'slide');    // manejo
-    const sy = redDot(k, -0.02, 0.051);
-    k.put(box(0.03, 0.024, 0.02, 0.002), 'blued', 0, 0.052, -0.37);                  // massa rebatível
+    ironSights(k, 0.08, -0.36, 0.045);
     k.guard(0, -0.03, -0.25);
-    return k.finish('rifle-c4', { muzzle: V(0, 0.012, tip), ejector: V(0.028, 0.012, 0.03), action: 'bolt', rest: LONG_REST.clone(), kickBack: 0.04, sight: V(0, sy, -0.02), aimDist: AIM_HOLO }, 0.68);
+    return k.finish('rifle-c4', { muzzle: V(0, 0.012, tip), ejector: V(0.028, 0.012, 0.03), action: 'bolt', rest: LONG_REST.clone(), kickBack: 0.04, sight: V(0, 0.073, 0.08) }, 0.68);
   },
   /** fuzil de polímero oliva com alça de transporte e pente translúcido */
   'rifle-g5'() {
@@ -516,13 +516,13 @@ const BUILDERS: Record<string, Builder> = {
     k.put(box(0.052, 0.012, 0.12, 0.004), 'blued', 0, -0.03, -0.14);
     const end = barrel(k, -0.21, 0.07, 0.01);
     k.put(cyl(0.014, 0.03, 12), 'blued', 0, 0.012, end - 0.015);
-    const sy = redDot(k, -0.02, 0.05);
+    ironSights(k, 0.08, -0.18, 0.04, 'black');
     magStraight(k, -0.05, -0.046, 0.16, 0.05, 0.03, 'black', 0.06);
     pistolGrip(k, 0.06, -0.046, 'black', 0.1, 0.034);
     k.put(profile([[0.13, 0.025], [0.36, 0.02], [0.37, -0.09], [0.34, -0.09], [0.16, -0.02], [0.13, -0.02]], 0.03, [[[0.18, 0.005], [0.33, 0.0], [0.33, -0.06]]]), 'black');
     k.put(box(0.01, 0.014, 0.03, 0.003), 'black', -0.028, 0.02, -0.12, 0, 0, 0, 'slide');
     k.guard(0, -0.05, -0.16);
-    return k.finish('smg-u45', { muzzle: V(0, 0.012, end - 0.03), ejector: V(0.028, 0.012, 0.0), action: 'bolt', rest: V(0.14, -0.13, -0.36), kickBack: 0.04, sight: V(0, sy, -0.02), aimDist: AIM_HOLO }, 0.74);
+    return k.finish('smg-u45', { muzzle: V(0, 0.012, end - 0.03), ejector: V(0.028, 0.012, 0.0), action: 'bolt', rest: V(0.14, -0.13, -0.36), kickBack: 0.04, sight: V(0, 0.062, 0.08) }, 0.74);
   },
   /** bullpup com pente de 50 por cima e empunhadura de polegar */
   'smg-p50'() {
@@ -532,11 +532,11 @@ const BUILDERS: Record<string, Builder> = {
     k.magAt(0, 0.04, 0.0);
     const end = barrel(k, -0.22, 0.03, 0.009, 0.0);
     k.put(cyl(0.013, 0.025, 12), 'black', 0, 0.0, end - 0.012);
-    const sy = redDot(k, -0.06, 0.053);
+    ironSights(k, 0.1, -0.19, 0.047, 'black');
     k.put(box(0.006, 0.024, 0.006, 0.002), 'steel', 0, -0.075, -0.055, 0.25);
     k.put(box(0.01, 0.01, 0.03, 0.003), 'black', 0.03, -0.01, -0.1, 0, 0, 0, 'slide');
     k.grip(0, -0.1, 0.12); k.guard(0, -0.1, -0.06);
-    return k.finish('smg-p50', { muzzle: V(0, 0.0, end - 0.025), ejector: V(0, -0.06, 0.15), action: 'bolt', rest: V(0.14, -0.12, -0.34), kickBack: 0.035, sight: V(0, sy, -0.06), aimDist: AIM_HOLO }, 0.74);
+    return k.finish('smg-p50', { muzzle: V(0, 0.0, end - 0.025), ejector: V(0, -0.06, 0.15), action: 'bolt', rest: V(0.14, -0.12, -0.34), kickBack: 0.035, sight: V(0, 0.075, 0.1) }, 0.74);
   },
   /** compacta de chapa: pente dentro da empunhadura, coronha de arame dobrada */
   'smg-m10'() {
@@ -567,10 +567,10 @@ const BUILDERS: Record<string, Builder> = {
     k.put(profile([[-0.08, -0.03], [-0.07, -0.12], [-0.04, -0.12], [-0.045, -0.03]], 0.03, [], 0.005), 'black');
     const end = barrel(k, -0.13, 0.03, 0.009, 0.01);
     const tip = muzzleDevice(k, 'suppressor', end, 0.009, 0.01);
-    const sy = redDot(k, -0.01, 0.048);
+    ironSights(k, 0.07, -0.1, 0.038, 'black');
     k.put(box(0.01, 0.01, 0.024, 0.003), 'black', 0.026, 0.01, -0.06, 0, 0, 0, 'slide');
     k.grip(0, -0.09, 0.07); k.guard(0, -0.09, -0.06);
-    return k.finish('smg-t9', { muzzle: V(0, 0.01, tip), ejector: V(0.026, 0.015, -0.02), action: 'bolt', rest: V(0.13, -0.12, -0.33), kickBack: 0.03, sight: V(0, sy, -0.01), aimDist: AIM_HOLO }, 0.8);
+    return k.finish('smg-t9', { muzzle: V(0, 0.01, tip), ejector: V(0.026, 0.015, -0.02), action: 'bolt', rest: V(0.13, -0.12, -0.33), kickBack: 0.03, sight: V(0, 0.058, 0.07) }, 0.8);
   },
 
   // ---------- Escopetas
@@ -595,7 +595,8 @@ const BUILDERS: Record<string, Builder> = {
     const k = new Kit();
     k.put(box(0.05, 0.08, 0.28, 0.008), 'black', 0, -0.006, 0.0);
     rail(k, 0.12, -0.12, 0.036);
-    const sy = redDot(k, 0.0, 0.05);
+    k.put(box(0.03, 0.03, 0.02, 0.003), 'blued', 0, 0.055, 0.08);
+    k.put(ring(0.009, 0.0025, 12).rotateY(Math.PI / 2), 'blued', 0, 0.074, 0.08);
     const end = barrel(k, -0.14, 0.48, 0.013, 0.02);
     k.put(cyl(0.012, 0.38, 12), 'blued', 0, -0.016, -0.33);
     k.put(box(0.06, 0.05, 0.2, 0.012), 'black', 0, -0.012, -0.25);
@@ -605,7 +606,7 @@ const BUILDERS: Record<string, Builder> = {
     k.put(profile([[0.2, 0.03], [0.42, 0.036], [0.42, -0.09], [0.39, -0.09], [0.3, -0.02], [0.2, -0.01]], 0.04, [slot(0.27, 0.37, 0.0, 0.02)]), 'black');
     k.put(box(0.012, 0.016, 0.03, 0.003), 'steel', 0.03, 0.006, -0.06, 0, 0, 0, 'slide');
     k.guard(0, -0.04, -0.25);
-    return k.finish('shotgun-x12', { muzzle: V(0, 0.02, end), ejector: V(0.03, 0.01, -0.03), action: 'bolt', rest: V(0.14, -0.15, -0.36), kickBack: 0.09, sight: V(0, sy, 0.0), aimDist: AIM_HOLO }, 0.64);
+    return k.finish('shotgun-x12', { muzzle: V(0, 0.02, end), ejector: V(0.03, 0.01, -0.03), action: 'bolt', rest: V(0.14, -0.15, -0.36), kickBack: 0.09, sight: V(0, 0.074, 0.08) }, 0.64);
   },
 
   // ---------- Metralhadora
@@ -626,10 +627,10 @@ const BUILDERS: Record<string, Builder> = {
     pistolGrip(k, 0.1, -0.05, 'black', 0.11, 0.036);
     k.put(profile([[0.2, 0.04], [0.52, 0.03], [0.53, -0.12], [0.49, -0.12], [0.24, -0.05], [0.2, -0.05]], 0.044, [[[0.26, 0.015], [0.47, 0.005], [0.47, -0.085]]]), 'black');
     bipod(k, -0.42, -0.02);
-    const sy = redDot(k, 0.06, 0.082);
+    ironSights(k, 0.1, -0.44, 0.04);
     k.put(box(0.014, 0.02, 0.04, 0.003), 'steel', 0.038, 0.01, -0.06, 0, 0, 0, 'slide');
     k.guard(0, -0.04, -0.33);
-    return k.finish('mg-l200', { muzzle: V(0, 0.01, tip), ejector: V(0.036, -0.02, 0.0), action: 'bolt', rest: V(0.15, -0.16, -0.4), kickBack: 0.05, sight: V(0, sy, 0.06), aimDist: AIM_HOLO }, 0.6);
+    return k.finish('mg-l200', { muzzle: V(0, 0.01, tip), ejector: V(0.036, -0.02, 0.0), action: 'bolt', rest: V(0.15, -0.16, -0.4), kickBack: 0.05, sight: V(0, 0.072, 0.1) }, 0.6);
   },
 
   // ---------- Pistolas
