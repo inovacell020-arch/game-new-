@@ -10,14 +10,17 @@ type Game = {
   keys: Set<string>;
 };
 
-async function start(page: Page) {
+async function start(page: Page, url = '/?bots=0') {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto('/');
+  await page.goto(url);
   await expect(page.locator('#play')).toBeEnabled({ timeout: 60_000 });
   await page.locator('#play').click();
   await expect(page.locator('body')).toHaveClass(/playing/);
+  // leva o mouse ao centro já aqui: com a trava do mouse, esse movimento vira giro
+  // da câmera e estragaria a mira que os testes ajustam depois
+  await page.mouse.move(640, 360);
   return errors;
 }
 
@@ -115,6 +118,34 @@ test('tiro de escopeta quebra a caixa mais próxima', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test('bots: acertar um bot de perto elimina e ele volta 30 s depois', async ({ page }) => {
+  const errors = await start(page, '/');
+  // coloca o bot Alfa parado bem na frente do jogador e mira no peito
+  await page.evaluate(`(() => {
+    const g = window.__sfbr, p = g.physics.player.feet, bot = g.combat.bots[0];
+    g.combat.bots[1].damage(1000); // o outro fica fora (morto) durante o teste
+    g.combat.playerHealth.hp = 1e6; // o jogador não morre no meio do teste
+    // ponto livre do mapa a uns 6 m do jogador
+    const spot = [...g.combat.waypoints].sort((a, b) => Math.abs(a.distanceTo(p) - 6) - Math.abs(b.distanceTo(p) - 6))[0];
+    bot.body.feet.copy(spot); bot.body.prevFeet.copy(spot);
+    // o bot se mexe (anda de lado): a mira acompanha o peito dele a cada quadro
+    const aim = () => {
+      const c = g.gfx.camera.position, t = bot.body.feet;
+      g.setLook(Math.atan2(-(t.x - c.x), -(t.z - c.z)), Math.atan2(t.y + 1.15 - c.y, Math.hypot(t.x - c.x, t.z - c.z)));
+      if (bot.alive) requestAnimationFrame(aim);
+    };
+    aim();
+  })()`);
+  // segura o gatilho até ele cair (com poucos FPS o coice tira vários tiros do peito)
+  await page.mouse.down(); await page.keyboard.down('KeyF');
+  await expect.poll(() => page.evaluate('window.__sfbr.combat.kills'), { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+  await page.mouse.up(); await page.keyboard.up('KeyF');
+  await expect.poll(() => page.evaluate('window.__sfbr.combat.kills'), { timeout: 1_000 }).toBeGreaterThanOrEqual(1);
+  expect(await page.evaluate('window.__sfbr.combat.bots[0].respawnIn')).toBeGreaterThan(20);
+  await expect(page.locator('#kills')).not.toHaveText('0');
+  expect(errors).toEqual([]);
+});
+
 test('trocar qualidade não quebra nem vaza memória', async ({ page }) => {
   const errors = await start(page);
   await page.keyboard.press('Escape');
@@ -129,5 +160,19 @@ test('trocar qualidade não quebra nem vaza memória', async ({ page }) => {
   const first = await cycle();
   const second = await cycle();
   expect(second).toEqual(first);
+  expect(errors).toEqual([]);
+});
+
+test('casinha no topo: sempre visível e volta ao lobby dando o XP do treino', async ({ page }) => {
+  const errors = await start(page, '/');
+  await expect(page.locator('#home')).toBeVisible();
+  await page.evaluate(`(() => { const c = window.__sfbr.combat; c.kills = 2; })()`);
+  // Esc solta o mouse no navegador de verdade; no de teste é preciso pedir
+  await page.evaluate('document.exitPointerLock()');
+  await expect(page.locator('#home')).toBeVisible();
+  await page.locator('#home').click({ timeout: 10_000 });
+  await expect(page).toHaveURL(/lobby\.html/);
+  const xp = await page.evaluate(`JSON.parse(localStorage.getItem('sfbr-progresso-v1') || '{}').xp`);
+  expect(xp).toBeGreaterThan(0);
   expect(errors).toEqual([]);
 });

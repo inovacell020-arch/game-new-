@@ -77,24 +77,49 @@ export class Sfx {
     return g;
   }
 
-  shot(id: WeaponId) {
+  /** tiro; dist > 0 = tiro de outra pessoa (mais baixo e atrasado pela distância) */
+  shot(id: WeaponId, dist = 0) {
     if (!this.ready) return;
-    const t = this.ctx!.currentTime, r = 0.94 + Math.random() * 0.12;
+    const t = this.ctx!.currentTime + Math.min(0.2, dist / 340), r = 0.94 + Math.random() * 0.12;
+    const out = dist > 0 ? this.distGain(dist * 0.6) : undefined;
     if (id === 'rifle') {
-      this.burst(t, 0.012, 'highpass', 3500, 0.7, 1.4, 0.2);         // estalo
-      this.burst(t, 0.22, 'lowpass', 2600 * r, 0.8, 1.1, 0.9);       // corpo
-      this.tone(t, 150 * r, 42, 0.16, 1.2, 'sine', 0.4);             // pancada
+      this.burst(t, 0.012, 'highpass', 3500, 0.7, 1.4, 0.2, out);         // estalo
+      this.burst(t, 0.22, 'lowpass', 2600 * r, 0.8, 1.1, 0.9, out);       // corpo
+      this.tone(t, 150 * r, 42, 0.16, 1.2, 'sine', 0.4, out);             // pancada
     } else if (id === 'shotgun') {
-      this.burst(t, 0.016, 'highpass', 2500, 0.7, 1.4, 0.2);
-      this.burst(t, 0.42, 'lowpass', 1500 * r, 0.9, 1.5, 1.2);
-      this.tone(t, 110 * r, 32, 0.3, 1.6, 'sine', 0.6);
-      this.burst(t + 0.45, 0.06, 'bandpass', 1800, 4, 0.35, 0.1);    // bombeada
-      this.burst(t + 0.6, 0.05, 'bandpass', 1300, 4, 0.4, 0.1);
+      this.burst(t, 0.016, 'highpass', 2500, 0.7, 1.4, 0.2, out);
+      this.burst(t, 0.42, 'lowpass', 1500 * r, 0.9, 1.5, 1.2, out);
+      this.tone(t, 110 * r, 32, 0.3, 1.6, 'sine', 0.6, out);
+      this.burst(t + 0.45, 0.06, 'bandpass', 1800, 4, 0.35, 0.1, out);    // bombeada
+      this.burst(t + 0.6, 0.05, 'bandpass', 1300, 4, 0.4, 0.1, out);
     } else {
-      this.burst(t, 0.01, 'highpass', 4200, 0.7, 1.1, 0.2);
-      this.burst(t, 0.14, 'lowpass', 3800 * r, 0.8, 0.8, 0.7);
-      this.tone(t, 190 * r, 60, 0.09, 0.8, 'sine', 0.3);
+      this.burst(t, 0.01, 'highpass', 4200, 0.7, 1.1, 0.2, out);
+      this.burst(t, 0.14, 'lowpass', 3800 * r, 0.8, 0.8, 0.7, out);
+      this.tone(t, 190 * r, 60, 0.09, 0.8, 'sine', 0.3, out);
     }
+  }
+
+  /** acertou um inimigo: estalo seco curto; no abate, mais grave e longo */
+  hitMarker(kill: boolean, head: boolean) {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime;
+    this.tone(t, head ? 2400 : 1700, head ? 2100 : 1500, 0.05, 0.25, 'square', 0);
+    if (kill) { this.tone(t + 0.05, 900, 500, 0.22, 0.35, 'triangle', 0.2); this.burst(t + 0.05, 0.12, 'bandpass', 600, 2, 0.3, 0.2); }
+  }
+
+  /** levou tiro: pancada abafada */
+  hurt() {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime;
+    this.tone(t, 140, 60, 0.18, 0.9, 'sine', 0);
+    this.burst(t, 0.08, 'lowpass', 500, 0.7, 0.6, 0);
+  }
+
+  /** bala passando perto da cabeça */
+  whiz(dist: number) {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime;
+    this.burst(t, 0.09, 'bandpass', 2600 + Math.random() * 1500, 6, 0.5 / (1 + dist), 0);
   }
 
   impact(surface: Surface, dist: number) {

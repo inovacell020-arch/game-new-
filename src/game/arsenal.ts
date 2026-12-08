@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { WeaponState } from '../core/weaponState';
-import { WEAPONS, WEAPON_ORDER, type WeaponDef, type WeaponId } from '../core/weapons';
+import { WEAPONS, WEAPON_ORDER, zoneDamage, type WeaponDef, type WeaponId } from '../core/weapons';
+import type { HitZone } from '../core/bots';
 import { Recoil } from '../core/recoil';
 import type { PhysicsWorld } from '../core/physics';
 import type { Destructibles } from '../world/destructibles';
@@ -29,6 +30,16 @@ export interface ArsenalDeps {
   surfaces: ReadonlyMap<THREE.Box3, Surface>;
   /** colisores que só aproximam a forma: sem marca de tiro */
   noDecal: ReadonlySet<THREE.Box3>;
+  /** alvos vivos (bots): o raio testa as partes do corpo */
+  targets?: (ray: THREE.Ray, maxDist: number) => TargetHit | null;
+}
+
+export interface TargetHit {
+  distance: number;
+  point: THREE.Vector3;
+  zone: HitZone;
+  /** aplica o dano; retorna true se matou */
+  apply(damage: number, from: THREE.Vector3): boolean;
 }
 
 export class Arsenal {
@@ -44,7 +55,6 @@ export class Arsenal {
   private slideKick = 0;
   private flash: THREE.Sprite;
   private flashLight: THREE.PointLight;
-  private worldFlash: THREE.PointLight;
   private flashScale = 1;
   private flashBase = 1;
   private kickRoll = 0;
@@ -57,6 +67,9 @@ export class Arsenal {
   shotsFired = 0;
   /** chamado a cada disparo (subida permanente da mira fica com quem chama) */
   onShot: (def: WeaponDef) => void = () => {};
+  /** acertou um alvo (marcador de acerto, aviso de abate) */
+  onHit: (zone: HitZone, killed: boolean, point: THREE.Vector3) => void = () => {};
+  private ray = new THREE.Ray();
   private v = new THREE.Vector3();
   private dir = new THREE.Vector3();
   private origin = new THREE.Vector3();
@@ -78,10 +91,6 @@ export class Arsenal {
     this.flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: flashTexture(), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
     this.flash.visible = false;
     this.flashLight = new THREE.PointLight(0xffa850, 0, 3, 2); // ilumina a arma
-    // e outra luz no mundo, logo à frente da câmera, ilumina o ambiente
-    this.worldFlash = new THREE.PointLight(0xffa850, 0, 7, 2);
-    this.worldFlash.position.set(0.25, -0.1, -0.9);
-    d.camera.add(this.worldFlash);
     this.attachFlash();
   }
 
@@ -101,6 +110,19 @@ export class Arsenal {
   setTrigger(on: boolean) {
     this.trigger = on;
     if (!on) this.dryLatch = false;
+  }
+
+  /** reaparecer: todas as armas cheias, volta para o fuzil */
+  refill() {
+    for (const s of Object.values(this.states)) s.refill();
+    this.trigger = false; this.dryLatch = false; this.reloadStage = 0;
+    this.pending = null; this.lower = 0;
+    if (this.current !== 'rifle') {
+      this.models[this.current].group.visible = false;
+      this.previous = this.current; this.current = 'rifle';
+      this.models.rifle.group.visible = true;
+      this.attachFlash();
+    }
   }
 
   reload() { if (!this.pending && this.state.reload()) this.reloadStage = 0; }
@@ -141,6 +163,14 @@ export class Arsenal {
       const r = spread * Math.sqrt(Math.random()), a = Math.random() * Math.PI * 2;
       this.dir.set(Math.cos(a) * r, Math.sin(a) * r, -1).normalize().applyQuaternion(this.quat);
       const hit = this.d.physics.raycast(this.origin, this.dir, def.range);
+      // alvo na frente da parede? (a parede protege quem está atrás dela)
+      const t = this.d.targets?.(this.ray.set(this.origin, this.dir), hit ? hit.distance : def.range);
+      if (t) {
+        const killed = t.apply(zoneDamage(this.current, t.zone), this.origin);
+        this.d.effects.blood(t.point, this.dir);
+        this.onHit(t.zone, killed, t.point);
+        continue;
+      }
       if (!hit) continue;
       const surface: Surface = hit.box ? this.d.surfaces.get(hit.box) ?? 'concrete' : 'concrete';
       this.d.effects.impact(surface, hit.point, hit.normal);
@@ -157,6 +187,8 @@ export class Arsenal {
     const muzzle = this.toWorld(m.muzzle);
     const fwd = this.dir.set(0, 0, -1).applyQuaternion(this.quat).clone();
     this.d.effects.muzzle(muzzle, fwd, this.current !== 'pistol');
+    // o clarão ilumina o ambiente (luz de efeito do mundo, dividida com explosões)
+    this.d.effects.flash(muzzle, this.current === 'shotgun' ? 14 : 8, 0.06, 7, 0xffa850);
     const ej = this.toWorld(m.ejector);
     this.right.set(1, 0, 0).applyQuaternion(this.quat);
     const vel = this.right.clone().multiplyScalar(2.2 + Math.random()).add(this.v.set(0, 1.8 + Math.random(), 0)).addScaledVector(fwd, 0.4);
@@ -232,7 +264,6 @@ export class Arsenal {
     // pico no primeiro quadro, some nos seguintes
     if (fl) this.flash.scale.setScalar(this.flashBase * this.flashScale * (0.6 + 0.4 * Math.min(1, this.flashLife / 0.03)));
     this.flashLight.intensity = fl ? (this.current === 'shotgun' ? 6 : 3.5) : 0;
-    this.worldFlash.intensity = fl ? (this.current === 'shotgun' ? 14 : 8) : 0;
 
     const m = this.models[this.current];
     const t = performance.now() / 1000;

@@ -26,6 +26,8 @@ export interface Level {
   props: Props;
   /** posição das lâmpadas dos postes (cones de luz) */
   lamps: THREE.Vector3[];
+  /** manchas de luz no chão sem cone (luz interna) */
+  pools: THREE.Vector3[];
   /** cor de filme e neblina do mapa */
   look: MapLook;
 }
@@ -256,11 +258,9 @@ export function buildLevel(): Level {
   inst.computeBoundingSphere();
   root.add(inst); shootables.push(inst);
 
-  // --- Luzes internas do armazém (sem sombra: baratas)
-  for (const x of [-6, 6]) {
-    const p = new THREE.PointLight(0xd8ecff, 18, 14, 1.6);
-    p.position.set(x, H - 1.2, wz); root.add(p);
-  }
+  // --- Luz interna do armazém: só manchas de luz no chão sob as calhas
+  // (luzes pontuais de verdade custavam ~40% do quadro em todo o mapa)
+  const pools = [-6, 6].map((x) => new THREE.Vector3(x, 0, wz));
 
   // --- Sombras de contato: mancha escura suave na base de tudo que toca o chão.
   // Dá "peso" aos objetos sem o custo da oclusão de ambiente em tempo real.
@@ -285,5 +285,5 @@ export function buildLevel(): Level {
   const materials = [...Object.values(mats), groundMat, cMat, blobMat];
   const spawns = [new THREE.Vector3(0, 0, 32), new THREE.Vector3(-30, 0, 2), new THREE.Vector3(18, 0, -36), new THREE.Vector3(-6, 0, -20)];
   const bounds = new THREE.Box3(new THREE.Vector3(-S, 0, -S), new THREE.Vector3(S, 20, S));
-  return { colliders, approxColliders, shootables, materials, root, spawns, bounds, surfaces, props, lamps, look: PORTO_LOOK };
+  return { colliders, approxColliders, shootables, materials, root, spawns, bounds, surfaces, props, lamps, pools, look: PORTO_LOOK };
 }

@@ -10,6 +10,9 @@ import { Effects } from './game/effects';
 import { Sfx } from './game/audio';
 import { Destructibles } from './world/destructibles';
 import { lampEffects } from './world/lighting';
+import { Combat, PLAYER_RESPAWN } from './game/combat';
+import { yawTo } from './core/bots';
+import { reportMatchEnd, type MatchResult } from './progression';
 import { applyPreset, CUSTOM, loadSettings, matchPreset, PRESETS, RANGES, SHADOW_RES, type PresetName, type Settings } from './core/settings';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -25,7 +28,7 @@ const settings = loadSettings(readStorage());
 const gfx = new Graphics($('app'), settings);
 const level = buildLevel();
 gfx.scene.add(level.root);
-gfx.scene.add(lampEffects(level.lamps).group);
+gfx.scene.add(lampEffects(level.lamps, level.pools).group);
 gfx.setFog(level.look.fogColor, level.look.fogDensity);
 level.colliders.push(...(await addSigns(level.root)));
 const physics = new PhysicsWorld(level.colliders, level.spawns[0].clone());
@@ -49,6 +52,7 @@ destructibles.onBreak = (e) => {
     weapon.recoil.trauma = Math.min(1, weapon.recoil.trauma + Math.max(0, 1.1 - dist / 22));
     const a = Math.max(0.12, 0.5 - dist / 60);
     blastFlash.animate([{ opacity: a }, { opacity: 0 }], { duration: 160, easing: 'ease-out' });
+    combat.explosion(e.center);
     return;
   }
   effects.burst(e);
@@ -57,10 +61,67 @@ destructibles.onBreak = (e) => {
 };
 // tilintar da cápsula ao bater no chão (só as que caem perto)
 effects.shells.onBounce = (p) => { if (p.distanceToSquared(gfx.camera.position) < 100) sfx.shell(); };
+// ---------- Combate: 2 bots de treino
+const ZONE_NAME = { head: 'tiro na cabeça', torso: 'no peito', arm: 'no braço', leg: 'na perna' } as const;
+const combat = new Combat({
+  physics, colliders: level.colliders, bounds: level.bounds, spawns: level.spawns, surfaces: level.surfaces,
+  effects, sfx, camera: gfx.camera,
+  ui: {
+    damaged(from) {
+      // arco vermelho no anel em volta da mira, apontando para quem atirou
+      const rel = yawTo(from.clone().sub(gfx.camera.position)) - yaw;
+      const arc = document.createElement('div'); arc.className = 'arc';
+      arc.style.transform = `rotate(${-rel}rad)`;
+      $('dmg').append(arc);
+      setTimeout(() => arc.remove(), 1800);
+      weapon.recoil.trauma = Math.min(1, weapon.recoil.trauma + 0.25);
+    },
+    killed(bot, zone) {
+      notice(`Eliminado · ${ZONE_NAME[zone]}`, `${bot.name} · volta em ${Combat.respawnSeconds} s`);
+      $('kills').textContent = String(combat.kills);
+    },
+    playerDied() {
+      weapon.setTrigger(false);
+      $('death').hidden = false;
+      $('deaths').textContent = String(combat.deaths);
+    },
+    playerRespawned() {
+      $('death').hidden = true;
+      weapon.refill();
+      // nasce olhando para o meio do mapa
+      yaw = yawTo(new THREE.Vector3().sub(physics.player.feet)); pitch = 0;
+    },
+  },
+});
+gfx.scene.add(combat.views.root);
+// ---------- Voltar ao lobby (casinha do topo e botão do menu)
+// O treino contra bots ainda não tem fim de partida: sair conta como o fim dele e dá
+// XP pelo tempo e pelos abates (vitória se abateu mais do que morreu). Quando houver
+// partidas de verdade, sair no meio delas passa a usar reportLeave (perde XP).
+let trainingSeconds = 0, reported = false;
+function finishTraining() {
+  if (reported || !combat.enabled || (trainingSeconds < 10 && combat.kills === 0)) return;
+  reported = true;
+  const result: MatchResult = combat.kills > combat.deaths ? 'win' : combat.kills === combat.deaths ? 'draw' : 'loss';
+  try { reportMatchEnd({ result, secondsPlayed: Math.round(trainingSeconds), kills: combat.kills }); } catch { /* sem armazenamento: só volta */ }
+}
+for (const id of ['home', 'leave-menu']) $(id).addEventListener('click', finishTraining);
+
+// ?bots=0 desliga os bots (usado nos testes automáticos de outras partes do jogo)
+combat.enabled = new URLSearchParams(location.search).get('bots') !== '0';
 const weapon = new Arsenal({
   camera: gfx.camera, viewCamera: gfx.viewCamera, physics, effects, sfx, destructibles,
-  surfaces: level.surfaces, noDecal: level.approxColliders,
+  surfaces: level.surfaces, noDecal: level.approxColliders, targets: combat.targets,
 });
+let hitTimer = 0;
+weapon.onHit = (zone, killed) => {
+  const hm = $('hitmarker');
+  hm.className = killed ? 'kill' : zone === 'head' ? 'head' : '';
+  hm.animate([{ opacity: 1 }, { opacity: 0 }], { duration: killed ? 450 : 220, easing: 'ease-out' });
+  // vários bagos da escopeta no mesmo tiro: um som só
+  if (performance.now() - hitTimer > 40 || killed) sfx.hitMarker(killed, zone === 'head');
+  hitTimer = performance.now();
+};
 gfx.setShadowRes(settings.shadowRes);
 gfx.updateSun();
 const showSize = () => {
@@ -117,7 +178,7 @@ const play = $('play') as HTMLButtonElement;
 
 function setPlaying(on: boolean) {
   menu.hidden = on;
-  if (on && !greeted) { greeted = true; notice('Treino livre · Porto ao anoitecer', 'Barris vermelhos explodem'); }
+  if (on && !greeted) { greeted = true; notice('Treino · Porto ao anoitecer', '2 bots estão caçando você'); }
   document.body.classList.toggle('playing', on);
   if (!on) { keys.clear(); weapon.setTrigger(false); }
 }
@@ -151,7 +212,7 @@ canvas.addEventListener('mousedown', (e) => {
 });
 addEventListener('mouseup', (e) => { if (e.button === 0) weapon.setTrigger(false); dragging = false; });
 addEventListener('mousemove', (e) => {
-  if (!locked && !dragging) return;
+  if ((!locked && !dragging) || !combat.playerAlive) return; // morto não gira a câmera
   yaw -= e.movementX * settings.sensitivity;
   pitch = THREE.MathUtils.clamp(pitch - e.movementY * settings.sensitivity, -1.5, 1.5);
   look.dx += e.movementX; look.dy += e.movementY;
@@ -160,12 +221,13 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyG') $('gui').classList.toggle('hidden');
   if (!locked && !dragMode) return;
   keys.add(e.code);
+  if (e.code === 'Escape' && dragMode) { dragMode = false; setPlaying(false); }
+  if (['Space', 'KeyC'].includes(e.code)) e.preventDefault();
+  if (!combat.playerAlive) return; // morto: sem recarregar nem trocar arma
   if (e.code === 'KeyR') weapon.reload();
   if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') weapon.selectSlot(Number(e.code.slice(5)));
   if (e.code === 'KeyQ') weapon.quickSwitch();
   if (e.code === 'KeyF' && dragMode) weapon.setTrigger(true);
-  if (e.code === 'Escape' && dragMode) { dragMode = false; setPlaying(false); }
-  if (['Space', 'KeyC'].includes(e.code)) e.preventDefault();
 });
 addEventListener('keyup', (e) => { keys.delete(e.code); if (e.code === 'KeyF') weapon.setTrigger(false); });
 addEventListener('blur', () => { keys.clear(); weapon.setTrigger(false); });
@@ -173,13 +235,16 @@ addEventListener('blur', () => { keys.clear(); weapon.setTrigger(false); });
 // roda do mouse: um "clique" = uma arma (trackpads mandam dezenas de eventos seguidos)
 let lastWheel = 0;
 addEventListener('wheel', (e) => {
-  if (!(locked || dragMode) || e.deltaY === 0 || performance.now() - lastWheel < 180) return;
+  if (!(locked || dragMode) || !combat.playerAlive || e.deltaY === 0 || performance.now() - lastWheel < 180) return;
   lastWheel = performance.now();
   weapon.cycle(e.deltaY > 0 ? 1 : -1);
 }, { passive: true });
 
 // parte do recuo fica: a mira sobe um pouco a cada tiro (o resto volta pela mola)
-weapon.onShot = (def) => { pitch = Math.min(1.5, pitch + def.kickPitch * 0.3); };
+weapon.onShot = (def) => {
+  pitch = Math.min(1.5, pitch + def.kickPitch * 0.3);
+  combat.heardShot(physics.player.feet); // tiro faz barulho: os bots vêm conferir
+};
 
 // ---------- Visual de cinema
 function applyCinematic() {
@@ -211,8 +276,27 @@ function notice(kicker: string, title: string) {
   n.style.animation = 'none'; void n.offsetWidth; n.style.animation = ''; // reinicia a animação
 }
 let greeted = false;
+let hudHp = -1, hudRespawn = -1;
 function updateHud() {
   const s = weapon.state;
+  const hp = Math.ceil(combat.playerHealth.hp);
+  if (hp !== hudHp) {
+    hudHp = hp;
+    const f = hp / combat.playerHealth.max;
+    $('health').textContent = String(hp).padStart(3, '0');
+    $('health-fill').style.setProperty('--fill', String(f));
+    $('health-box').classList.toggle('low', f < 0.35);
+    // pouca vida: a imagem perde cor e as bordas ficam vermelhas
+    // filtro só com pouca vida (filtro de CSS na tela inteira custa um pouco a cada quadro)
+    document.body.classList.toggle('lowhp', f < 0.6);
+    document.body.style.setProperty('--life-sat', String(f < 0.6 ? 0.25 + (f / 0.6) * 0.75 : 1));
+    $('hurt').style.opacity = String(f < 0.6 ? (1 - f / 0.6) * 0.85 : 0);
+  }
+  const rs = combat.playerAlive ? -1 : Math.ceil(combat.respawnIn);
+  if (rs !== hudRespawn) {
+    hudRespawn = rs;
+    if (rs >= 0) $('death-sub').textContent = `por ${combat.lastKiller} · voltando em ${rs} s`;
+  }
   const crouch = physics.player.height < PLAYER.stand - 0.2;
   if (crouch !== hudCrouch) document.body.classList.toggle('crouching', (hudCrouch = crouch));
   if (weapon.current !== hudWeapon) {
@@ -240,7 +324,9 @@ gfx.renderer.setAnimationLoop((now) => {
   const rawDt = timer.getDelta();
   const dt = Math.min(rawDt, 0.1); // física/arma nunca recebem um salto enorme
   const playing = locked || dragMode;
-  const k = (c: string) => (playing && keys.has(c) ? 1 : 0);
+  const alive = combat.playerAlive;
+  const k = (c: string) => (playing && alive && keys.has(c) ? 1 : 0);
+  if (!alive) weapon.setTrigger(false);
   physics.player.setInput({
     forward: k('KeyW') - k('KeyS'), right: k('KeyD') - k('KeyA'),
     // agachar só no C: Ctrl+W fecharia a aba do navegador
@@ -252,17 +338,21 @@ gfx.renderer.setAnimationLoop((now) => {
   if (p.grounded && p.speed > 0.5) bob += dt * p.speed * 1.9;
   const b = Math.sin(bob) * 0.03 * Math.min(1, p.speed / PLAYER.run);
   physics.renderFeet(feet);
-  gfx.camera.position.set(feet.x, feet.y + p.height - PLAYER.eye + b, feet.z);
+  // morto: a câmera cai até o chão
+  const fall = alive ? 0 : Math.min(1, (PLAYER_RESPAWN - combat.respawnIn) / 0.6);
+  gfx.camera.position.set(feet.x, feet.y + (p.height - PLAYER.eye) * (1 - fall * 0.8) + b, feet.z);
   // a mira é aplicada antes da arma atirar (o tiro sai onde está a mira agora)
   // e de novo depois, com o recuo deste quadro
   const aim = () => {
     const sh = weapon.recoil.shake();
-    gfx.camera.rotation.set(pitch + weapon.recoil.pitch + sh.pitch, yaw + weapon.recoil.yaw + sh.yaw, sh.roll, 'YXZ');
+    gfx.camera.rotation.set(pitch + weapon.recoil.pitch + sh.pitch, yaw + weapon.recoil.yaw + sh.yaw, sh.roll + fall * 0.9, 'YXZ');
     gfx.camera.updateMatrixWorld();
   };
   aim();
   weapon.update(dt, p.speed, look);
   aim();
+  // menu aberto / pausado: os bots também param (ninguém leva tiro sem poder reagir)
+  if (playing) { combat.update(dt, (bot, out) => out.copy(bot.body.feet)); if (combat.enabled) trainingSeconds += rawDt; }
   if (destructibles.update(dt)) gfx.renderer.shadowMap.needsUpdate = true;
   effects.motes(gfx.camera.position, dt, settings.cinematic);
   effects.update(dt);
@@ -288,4 +378,4 @@ play.disabled = false;
 play.textContent = 'Jogar';
 
 // Gancho para testes automáticos (Playwright) e depuração
-Object.assign(window, { __sfbr: { physics, weapon, destructibles, effects, level, settings, gfx, keys, setLook: (y: number, p: number) => { yaw = y; pitch = p; } } });
+Object.assign(window, { __sfbr: { physics, weapon, destructibles, effects, level, combat, settings, gfx, keys, setLook: (y: number, p: number) => { yaw = y; pitch = p; } } });

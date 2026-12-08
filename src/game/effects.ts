@@ -40,8 +40,15 @@ export class Effects {
   /** bola de fogo (aditiva, cresce rápido) */
   readonly fire = new Particles(120, true, 0.0);
   /** luz forte da explosão (uma só, reaproveitada) */
-  readonly blastLight = new THREE.PointLight(0xffa040, 0, 16, 1.6);
-  private blastLife = 0;
+  /**
+   * A ÚNICA luz pontual do mundo, dividida entre clarão do tiro e explosão.
+   * Fica sempre na cena (só a intensidade muda): mudar o número de luzes
+   * recompila os materiais e trava o jogo.
+   */
+  readonly fxLight = new THREE.PointLight(0xffa040, 0, 16, 1.6);
+  private fxLife = 0;
+  private fxMax = 1;
+  private fxPeak = 0;
   readonly shells: Chunks;
   readonly debris: Chunks;
   readonly shards: Chunks;
@@ -76,7 +83,7 @@ export class Effects {
     const sMat = new THREE.MeshStandardMaterial({ map: scorchTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, roughness: 1 });
     this.scorches = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), sMat, MAX_SCORCH);
     this.scorches.count = 0; this.scorches.frustumCulled = false; this.scorches.receiveShadow = true;
-    this.root.add(this.blastLight, this.smoke.points, this.fire.points, this.sparks.points, this.dust.points, this.shells.mesh, this.debris.mesh, this.shards.mesh, this.decals, this.scorches);
+    this.root.add(this.fxLight, this.smoke.points, this.fire.points, this.sparks.points, this.dust.points, this.shells.mesh, this.debris.mesh, this.shards.mesh, this.decals, this.scorches);
   }
 
   get decalCount() { return this.decals.count; }
@@ -132,6 +139,11 @@ export class Effects {
     }
   }
 
+  /** acerto num inimigo: borrifo escuro curto (discreto) */
+  blood(p: THREE.Vector3, dir: THREE.Vector3) {
+    for (let i = 0; i < 6; i++) this.dust.spawn({ pos: p, vel: this.cone(dir, 0.5, 2.5), color: 0x4a0c0c, size: rnd(0.06, 0.12), life: rnd(0.25, 0.45), gravity: 4, drag: 3, grow: 0.3, alpha: 0.8 });
+  }
+
   /** objeto destrutível quebrou */
   burst(e: BreakEvent) {
     const { center, size, dir } = e;
@@ -166,8 +178,15 @@ export class Effects {
     }
     // marca de queimado no chão
     this.scorch(c);
-    this.blastLight.position.set(c.x, c.y + 1.2, c.z);
-    this.blastLife = 0.45;
+    this.flash(this.v.set(c.x, c.y + 1.2, c.z), 60, 0.45, 16, 0xffa040);
+  }
+
+  /** acende a luz de efeito (a mais forte ganha se duas coincidirem) */
+  flash(pos: THREE.Vector3, intensity: number, life: number, distance: number, color: number) {
+    const current = this.fxPeak * (this.fxLife / this.fxMax) ** 2;
+    if (current > intensity) return;
+    this.fxLight.position.copy(pos); this.fxLight.distance = distance; this.fxLight.color.setHex(color);
+    this.fxPeak = intensity; this.fxLife = life; this.fxMax = life;
   }
 
   /** fumaça na boca do cano e brasas */
@@ -191,8 +210,8 @@ export class Effects {
   }
 
   update(dt: number) {
-    this.blastLife = Math.max(0, this.blastLife - dt);
-    this.blastLight.intensity = 60 * (this.blastLife / 0.45) ** 2;
+    this.fxLife = Math.max(0, this.fxLife - dt);
+    this.fxLight.intensity = this.fxPeak * (this.fxLife / this.fxMax) ** 2;
     this.sparks.update(dt); this.dust.update(dt); this.smoke.update(dt); this.fire.update(dt);
     this.shells.update(dt); this.debris.update(dt); this.shards.update(dt);
   }

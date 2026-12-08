@@ -31,6 +31,12 @@ export class WeaponState {
   /** 0..1 progresso da recarga atual */
   get reloadProgress() { return this.reloading ? 1 - this.reloadLeft / this.cfg.reloadTime : 0; }
 
+  /** Volta com o pente cheio e a reserva inicial (ao reaparecer). */
+  refill() {
+    this.ammo = this.cfg.magSize; this.reserve = this.cfg.reserve;
+    this.reloadLeft = 0; this.cooldown = 0; this.trigger = false;
+  }
+
   /** Começa a recarga. Retorna false se não faz sentido recarregar. */
   reload(): boolean {
     if (this.reloading || this.ammo === this.cfg.magSize || this.reserve === 0) return false;
