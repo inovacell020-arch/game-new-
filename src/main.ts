@@ -60,6 +60,7 @@ sfx.listen(gfx.camera, (from) => {
   const hit = physics.raycast(gfx.camera.position, earTo.divideScalar(len), len);
   return !!hit && hit.distance < len - 0.6;
 });
+Object.assign(window, { __sfbrSfx: sfx }); // testes automáticos
 const effects = new Effects();
 gfx.scene.add(effects.root);
 const destructibles = new Destructibles(level.colliders, level.props);
@@ -517,4 +518,4 @@ play.disabled = false;
 play.textContent = 'Jogar';
 
 // Gancho para testes automáticos (Playwright) e depuração
-Object.assign(window, { __sfbr: { physics, weapon, grenadeSim, destructibles, effects, level, combat, settings, gfx, keys, sfx, setLook: (y: number, p: number) => { yaw = y; pitch = p; } } });
+Object.assign(window, { __sfbr: { physics, weapon, grenadeSim, destructibles, effects, level, combat, settings, gfx, keys, setLook: (y: number, p: number) => { yaw = y; pitch = p; } } });
