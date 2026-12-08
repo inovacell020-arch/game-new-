@@ -20,8 +20,8 @@ const FEET = [new THREE.Vector3(-0.15, 0.1, -0.1), new THREE.Vector3(0.14, 0.1, 
 const KNEE_POLE = [new THREE.Vector3(-0.25, 0, 1), new THREE.Vector3(0.2, 0, 1)];
 const HIP_Y = 0.95;
 /** ponto do bolso de pente no colete (espaço do corpo) */
-const POUCH = new THREE.Vector3(0.2, 1.02, 0.21);
-const CHEST = new THREE.Vector3(0.06, 1.3, 0.2);
+const POUCH = new THREE.Vector3(0.34, 0.96, 0.12);
+const CHEST = new THREE.Vector3(0.12, 1.28, 0.25);
 
 /**
  * IK de dois ossos: cotovelo para o ombro S alcançar o alvo T.
@@ -43,12 +43,12 @@ const _v = new THREE.Vector3(), _w = new THREE.Vector3();
 
 
 /** tronco (colete) visto pela IK: o cotovelo é girado para fora dele */
-const BODY = new THREE.Box3(new THREE.Vector3(-0.25, 0.98, -0.16), new THREE.Vector3(0.25, 1.44, 0.18));
+const BODY = new THREE.Box3(new THREE.Vector3(-0.29, 0.95, -0.21), new THREE.Vector3(0.29, 1.46, 0.21));
 const _p = new THREE.Vector3(), _p2 = new THREE.Vector3(), _axis = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Vector3();
 
 function armHitsBody(S: THREE.Vector3, E: THREE.Vector3, T: THREE.Vector3): boolean {
   for (let i = 0; i <= 10; i++) {
-    if (BODY.containsPoint(_p.lerpVectors(S, E, 0.5 + 0.05 * i))) return true;
+    if (BODY.containsPoint(_p.lerpVectors(S, E, 0.15 + 0.085 * i))) return true;
     if (BODY.containsPoint(_p.lerpVectors(E, T, 0.1 * i))) return true;
   }
   return false;
@@ -58,23 +58,35 @@ function armHitsBody(S: THREE.Vector3, E: THREE.Vector3, T: THREE.Vector3): bool
  * Se o braço atravessa o colete, gira o cotovelo em volta da linha ombro→mão
  * (a mão não sai do lugar) até sair, para o lado que leva o cotovelo para a frente.
  */
-export function keepElbowOut(S: THREE.Vector3, T: THREE.Vector3, E: THREE.Vector3): void {
-  if (!armHitsBody(S, E, T)) return;
+export function keepElbowOut(S: THREE.Vector3, T: THREE.Vector3, E: THREE.Vector3): boolean {
+  if (!armHitsBody(S, E, T)) return true;
   _axis.subVectors(T, S).normalize();
   for (let k = 1; k <= 20; k++) {
     let best: number | null = null;
     for (const dir of [1, -1]) {
       _q.setFromAxisAngle(_axis, dir * k * 0.1);
       _e.subVectors(E, S).applyQuaternion(_q).add(S);
-      if (!armHitsBody(S, _e, T) && (best === null || _e.z > best)) { best = _e.z; _p2.copy(_e); }
+      if (!armHitsBody(S, _e, T) && (best === null || _e.z - _e.y > best)) { best = _e.z - _e.y; _p2.copy(_e); } // prefere cotovelo à frente e baixo
     }
-    if (best !== null) { E.copy(_p2); return; }
+    if (best !== null) { E.copy(_p2); return true; }
   }
+  return false;
 }
+
+
+/** Leva um ponto que caiu dentro do colete (com folga) para a face mais próxima, por fora. */
+export function pushOutOfBody(p: THREE.Vector3): void {
+  const b = HAND_BOX;
+  if (!b.containsPoint(p)) return;
+  const d = [p.x - b.min.x, b.max.x - p.x, p.z - b.min.z, b.max.z - p.z, p.y - b.min.y];
+  const i = d.indexOf(Math.min(...d));
+  if (i === 0) p.x = b.min.x; else if (i === 1) p.x = b.max.x; else if (i === 2) p.z = b.min.z; else if (i === 3) p.z = b.max.z; else p.y = b.min.y;
+}
+const HAND_BOX = new THREE.Box3(new THREE.Vector3(-0.34, 0.93, -0.26), new THREE.Vector3(0.34, 1.45, 0.26));
 
 export interface Leg { side: number; thigh: THREE.Group; shin: THREE.Group; boot: THREE.Group; hip: THREE.Vector3; knee: THREE.Vector3; foot: THREE.Vector3; pole: THREE.Vector3 }
 
-export interface Arm { pad: THREE.Mesh; base: THREE.Vector3; shoulder: THREE.Vector3; reach: number; upper: THREE.Group; fore: THREE.Group; pole: THREE.Vector3; elbow: THREE.Vector3; target: THREE.Vector3 }
+export interface Arm { extra: number; pad: THREE.Mesh; base: THREE.Vector3; shoulder: THREE.Vector3; reach: number; upper: THREE.Group; fore: THREE.Group; pole: THREE.Vector3; elbow: THREE.Vector3; target: THREE.Vector3 }
 
 
 export interface Mats { suit: THREE.MeshStandardMaterial; vest: THREE.MeshStandardMaterial; skin: THREE.MeshStandardMaterial; accent: THREE.MeshStandardMaterial; dark: THREE.MeshStandardMaterial }
@@ -167,7 +179,7 @@ export class Rig {
     u.add(this.head);
     // braços: segmentos que a IK aponta a cada quadro (as mãos ficam presas na arma)
     for (const side of [-1, 1]) {
-      const shoulder = new THREE.Vector3(0.29 * side, 1.42, 0.02);
+      const shoulder = new THREE.Vector3(0.31 * side, 1.42, 0.02);
       const pad = this.part(u, this.geo(0.14, 0.13, 0.15, 0.045), vest, shoulder.x, shoulder.y - 0.02, shoulder.z); // ombreira
       const upperArm = new THREE.Group(), fore = new THREE.Group();
       this.part(upperArm, this.geo(0.11, UPPER_ARM, 0.12), suit, 0, -UPPER_ARM / 2, 0);
@@ -176,9 +188,9 @@ export class Rig {
       this.part(fore, this.geo(0.09, 0.1, 0.1, 0.035), dark, 0, -FOREARM, 0); // luva
       u.add(upperArm, fore);
       // mão do gatilho (lado -x) dobra para baixo e para fora; a de apoio, para baixo
-      const pole = side < 0 ? new THREE.Vector3(-0.7, -1, -0.3) : new THREE.Vector3(0.8, -0.6, 0.4);
+      const pole = side < 0 ? new THREE.Vector3(-0.7, -1, -0.3) : new THREE.Vector3(0.4, -0.6, 1);
       // o ombro avança um pouco para alcançar (escápula); a ombreira vai junto
-      this.arms.push({ base: shoulder.clone(), shoulder, reach: side < 0 ? 0.05 : 0.12, pad, upper: upperArm, fore, pole, elbow: new THREE.Vector3(), target: new THREE.Vector3() });
+      this.arms.push({ extra: 0, base: shoulder.clone(), shoulder, reach: side < 0 ? 0.05 : 0.18, pad, upper: upperArm, fore, pole, elbow: new THREE.Vector3(), target: new THREE.Vector3() });
     }
     // arma equipada (trocada por setWeapon)
     u.add(this.gunHolder);
@@ -221,7 +233,7 @@ export class Rig {
     if (mg.z - base.z < 0.08) mg.z = base.z + 0.08;
     place(this.anchors.mag, m.anchors.mag, 0.03);
     // alavanca de manejo: em cima, logo à frente da empunhadura
-    this.anchors.charge.position.copy(this.anchors.grip.position).add(new THREE.Vector3(0.05, 0.12, 0.12));
+    this.anchors.charge.position.copy(this.anchors.grip.position).add(new THREE.Vector3(0.05, 0.12, 0.06));
     this.gunHolder.add(wrap, this.anchors.grip, this.anchors.guard, this.anchors.mag, this.anchors.charge);
     this.choreo.play('inspect'); // trocou de arma: confere a nova
   }
@@ -261,14 +273,26 @@ export class Rig {
     const want = this.supportPoint(target.support, _w);
     if (!this.supportInit) { sp.support.forEach((s, i) => { s.x = want.getComponent(i); }); this.supportInit = true; }
     support.target.set(sp.support[0].update(want.x, dt), sp.support[1].update(want.y, dt), sp.support[2].update(want.z, dt));
+    pushOutOfBody(support.target); // indo do pente para o bolso a mão contorna o colete, não atravessa
     for (const arm of this.arms) {
       // ombro vai na direção da mão quando o alvo está longe
       _v.subVectors(arm.target, arm.base);
-      const need = THREE.MathUtils.clamp(_v.length() - (UPPER_ARM + FOREARM) * 0.88, 0, arm.reach);
-      arm.shoulder.copy(arm.base).addScaledVector(_v.normalize(), need);
+      const need = THREE.MathUtils.clamp(_v.length() - (UPPER_ARM + FOREARM) * 0.8, 0, arm.reach);
+      // a escápula leva o ombro para a frente (nunca para dentro do colete)
+      _v.normalize(); _v.x = Math.sign(arm.base.x) * Math.max(0, _v.x * Math.sign(arm.base.x)); _v.z = Math.max(_v.z, 0.5); _v.normalize();
+      arm.shoulder.copy(arm.base).addScaledVector(_v, need);
       arm.pad.position.set(arm.shoulder.x, arm.shoulder.y - 0.02, arm.shoulder.z);
-      solveElbow(arm.shoulder, arm.target, UPPER_ARM, FOREARM, arm.pole, arm.elbow);
-      keepElbowOut(arm.shoulder, arm.target, arm.elbow);
+      // não tem jeito de girar o cotovelo para fora: leva o ombro mais à frente e tenta de novo
+      // (o avanço extra some devagar, para o ombro não ficar pulando)
+      arm.extra = Math.max(0, arm.extra - dt * 0.15);
+      arm.shoulder.z += arm.extra;
+      for (let tries = 0; tries < 4; tries++) {
+        solveElbow(arm.shoulder, arm.target, UPPER_ARM, FOREARM, arm.pole, arm.elbow);
+        if (keepElbowOut(arm.shoulder, arm.target, arm.elbow)) break;
+        if (arm.extra >= 0.12) break; // limite: o ombro não sai do corpo
+        arm.shoulder.z += 0.04; arm.extra += 0.04;
+      }
+      arm.pad.position.z = arm.shoulder.z;
       arm.upper.position.copy(arm.shoulder);
       arm.upper.quaternion.setFromUnitVectors(DOWN, _v.subVectors(arm.elbow, arm.shoulder).normalize());
       arm.fore.position.copy(arm.elbow);

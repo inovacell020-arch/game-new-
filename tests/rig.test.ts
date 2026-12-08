@@ -7,8 +7,9 @@ import { ACTIONS, ACTION_ORDER } from '../src/lobby/pose';
 import { Rig } from '../src/lobby/rig';
 
 // tronco (colete + roupa) no espaço do tronco, um pouco encolhido (tolerância)
-const TORSO = new THREE.Box3(new THREE.Vector3(-0.21, 1.0, -0.13), new THREE.Vector3(0.21, 1.45, 0.14));
-const ARM_R = 0.035;
+// colete de verdade (0.48 x 0.40 x 0.32, centro em y 1.2) e roupa por baixo até o ombro
+const TORSO = new THREE.Box3(new THREE.Vector3(-0.24, 1.0, -0.16), new THREE.Vector3(0.24, 1.4, 0.16));
+const ARM_R = 0.045; // meia largura do braço (0.11) menos um pouco de folga
 const REACH = 0.66 + 0.02; // braço + antebraço (+ folga)
 
 function rng(seed: number) { return () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32); }
@@ -31,8 +32,8 @@ describe('personagem do lobby: braços não atravessam o corpo', () => {
   for (const e of primaries) {
     it(e.id, { timeout: 30000 }, () => {
       const problems = new Set<string>();
-      for (const action of [null, ...ACTION_ORDER]) {
-        const rig = new Rig(rng(7 + e.id.length));
+      for (const seed of [7, 1234]) for (const action of [null, ...ACTION_ORDER]) {
+        const rig = new Rig(rng(seed + e.id.length));
         rig.setWeapon(e);
         if (action) rig.choreo.play(action); else rig.choreo.play('scan');
         const dur = (action ? ACTIONS[action].duration : 0) + 1.5;
@@ -41,7 +42,7 @@ describe('personagem do lobby: braços não atravessam o corpo', () => {
           if (t < 0.4) continue; // molas assentando na largada
           rig.arms.forEach((arm, i) => {
             const name = `${action ?? 'parado'} ${i === 0 ? 'mão do gatilho' : 'mão de apoio'}`;
-            if (clearance(arm.shoulder, arm.elbow, 0.5) < ARM_R) problems.add(`${name}: braço no peito`);
+            if (clearance(arm.shoulder, arm.elbow, 0.15) < ARM_R) problems.add(`${name}: braço no peito`);
             if (clearance(arm.elbow, arm.target) < ARM_R) problems.add(`${name}: antebraço no peito`);
             if (arm.target.distanceTo(arm.shoulder) > REACH) problems.add(`${name}: não alcança`);
           });
