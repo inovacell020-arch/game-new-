@@ -29,6 +29,8 @@ test('patentes: vitória sobe de patente e abandono tira XP', async ({ page }) =
   const st = page.locator('.sfbr-rk-veil.small');
   await expect(st).toContainText('PARTIDA ABANDONADA');
   await expect(st).toContainText('−450 XP');
+  await expect(st).toContainText('Desta vez passa'); // 1º abandono: só aviso
+  await expect(page.getByRole('button', { name: 'Vitória' })).toBeEnabled();
   await expect(page.locator('.rank-name')).toHaveText('Recruta de 2ª Classe'); // não cai
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('sfbr-progresso-v1')!).xp)).toBe(1530);
   await page.keyboard.press('Escape'); // o aviso pequeno não segura o teclado
@@ -39,6 +41,13 @@ test('patentes: vitória sobe de patente e abandono tira XP', async ({ page }) =
   await expect(page.locator('.sfbr-rk-veil')).toHaveCount(1);
   await page.keyboard.press('Escape');
   await expect(page.locator('.sfbr-rk-veil')).toHaveCount(0);
+  // 2º abandono: castigo de 5 minutos, botões de partida travados com contagem
+  await page.getByRole('button', { name: 'Abandonar partida' }).click();
+  await expect(page.locator('.sfbr-rk-veil.small')).toContainText('Castigo: 5 minutos');
+  await expect(page.locator('.block')).toContainText(/em [45]:\d\d/);
+  await expect(page.getByRole('button', { name: 'Vitória' })).toBeDisabled();
+  await page.reload(); // castigo continua depois de recarregar
+  await expect(page.getByRole('button', { name: 'Vitória' })).toBeDisabled();
   await page.screenshot({ path: 'test-results/patentes.png', fullPage: true });
   expect(errors).toEqual([]);
 });

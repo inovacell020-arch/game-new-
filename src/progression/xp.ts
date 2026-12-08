@@ -57,6 +57,12 @@ export const XP_RULES = Object.freeze({
   firstWinMultiplier: 2,
   /** XP perdido ao abandonar uma partida em andamento */
   leavePenalty: 450,
+  /** abandonos perdoados (só aviso) dentro da janela; do seguinte em diante vem o castigo */
+  leavesForgiven: 1,
+  /** janela em que os abandonos são contados */
+  leaveWindowHours: 24,
+  /** castigo: minutos sem poder iniciar partida */
+  leaveTimeoutMinutes: 5,
 });
 
 export interface MatchXp {

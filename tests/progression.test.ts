@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_LEVEL, RANKS } from '../src/progression/ranks';
 import { matchXp, PERF_KEYS, rankForXp, rankInfo, xpAfterLeave, XP_RULES } from '../src/progression/xp';
-import { applyLeave, applyMatch, HISTORY_MAX, lastMatch, matchHistory, mergePending, statsOf, dayKey, loadProgress, parseProgress, PROGRESS_KEY, reportLeave, reportMatchEnd, takePending } from '../src/progression/store';
+import { applyLeave, applyMatch, formatCountdown, matchBlock, matchBlockOf, newProgress, HISTORY_MAX, lastMatch, matchHistory, mergePending, statsOf, dayKey, loadProgress, parseProgress, PROGRESS_KEY, reportLeave, reportMatchEnd, takePending } from '../src/progression/store';
 import { rankBadge } from '../src/progression/insignia';
 
 function memKV(init: Record<string, string> = {}) {
@@ -118,7 +118,7 @@ describe('histórico', () => {
     expect(e.xp).toBe(e.detail?.xp.total);
   });
   it('resultado desconhecido vira derrota e fica no histórico', () => {
-    const p = applyMatch({ xp: 0, firstWinDay: '', pending: null, history: [] }, { result: 'victory' as never, secondsPlayed: 600 }, day);
+    const p = applyMatch({ xp: 0, firstWinDay: '', pending: null, history: [], leaves: [], blockedUntil: 0 }, { result: 'victory' as never, secondsPlayed: 600 }, day);
     expect(p.history[0]).toMatchObject({ result: 'loss', xp: 300 });
     expect(parseProgress(JSON.stringify(p)).history).toHaveLength(1);
   });
@@ -135,6 +135,75 @@ describe('histórico', () => {
   });
 });
 
+describe('castigo por abandonar', () => {
+  const t0 = new Date(2026, 11, 8, 20, 0, 0);
+  const at = (min: number) => new Date(t0.getTime() + min * 60_000);
+  const MIN5 = XP_RULES.leaveTimeoutMinutes * 60_000;
+  it('1º abandono só avisa; 2º trava 5 minutos', () => {
+    let p = applyLeave({ ...newProgress(), xp: 10_000 }, t0);
+    expect(p.pending).toMatchObject({ kind: 'leave', warning: true, blockedUntil: 0 });
+    expect(matchBlockOf(p, t0)).toEqual({ blocked: false, msLeft: 0 });
+    p = applyLeave({ ...p, pending: null }, at(30));
+    expect(p.pending).toMatchObject({ kind: 'leave', warning: false, blockedUntil: at(30).getTime() + MIN5 });
+    expect(matchBlockOf(p, at(30))).toEqual({ blocked: true, msLeft: MIN5 });
+    expect(matchBlockOf(p, at(33)).msLeft).toBe(2 * 60_000);
+    expect(matchBlockOf(p, at(35)).blocked).toBe(false);
+    p = applyLeave({ ...p, pending: null }, at(40)); // 3º também castiga
+    expect(matchBlockOf(p, at(40)).blocked).toBe(true);
+  });
+  it('perde XP mesmo no abandono perdoado', () => {
+    expect(applyLeave({ ...newProgress(), xp: 10_000 }, t0).xp).toBe(10_000 - XP_RULES.leavePenalty);
+  });
+  it('depois de 24 h sem abandonar, volta a ter um perdão', () => {
+    let p = applyLeave(newProgress(), t0);
+    p = applyLeave(p, at(XP_RULES.leaveWindowHours * 60 + 1));
+    expect(p.pending).toMatchObject({ warning: true });
+    expect(p.leaves).toHaveLength(1);
+  });
+  it('relógio mexido não aumenta nem trava para sempre', () => {
+    const p = { ...newProgress(), blockedUntil: t0.getTime() + 999 * 60_000 };
+    expect(matchBlockOf(p, t0).msLeft).toBe(MIN5);
+    const back = applyLeave(applyLeave(newProgress(), at(60)), t0); // 2º abandono com relógio atrasado
+    expect(back.pending).toMatchObject({ warning: false });
+  });
+  it('salva e lê o castigo; matchBlock pelo armazenamento', () => {
+    const kv = memKV();
+    reportLeave(kv, t0);
+    reportLeave(kv, at(1));
+    expect(matchBlock(kv, at(2))).toEqual({ blocked: true, msLeft: 4 * 60_000 });
+    expect(parseProgress('{"leaves":[1,"x",-5],"blockedUntil":"9"}')).toMatchObject({ leaves: [1], blockedUntil: 0 });
+  });
+  it('fim de partida não apaga o castigo', () => {
+    const p = applyLeave(applyLeave(newProgress(), t0), at(1));
+    expect(applyMatch(p, { result: 'win', secondsPlayed: 60 }, at(2)).blockedUntil).toBe(p.blockedUntil);
+  });
+  it('relógio atrasado depois do castigo: encurta e salva, não trava horas', () => {
+    const kv = memKV();
+    reportLeave(kv, t0);
+    reportLeave(kv, at(1)); // castigo até at(6)
+    const back = at(-120);
+    expect(matchBlock(kv, back)).toEqual({ blocked: true, msLeft: MIN5 });
+    expect(matchBlock(kv, new Date(back.getTime() + MIN5)).blocked).toBe(false);
+  });
+  it('abandono salvo pela versão antiga (sem aviso) vira aviso, não castigo', () => {
+    const p = parseProgress('{"xp":5,"pending":{"kind":"leave","lost":450,"fromLevel":3,"toLevel":3}}');
+    expect(p.pending).toMatchObject({ kind: 'leave', warning: true, blockedUntil: 0 });
+  });
+  it('partida depois de abandono não visto guarda o aviso', () => {
+    let p = applyLeave({ ...newProgress(), xp: 5000 }, t0);
+    p = applyMatch(p, { result: 'win', secondsPlayed: 600 }, at(20));
+    expect(p.pending).toMatchObject({ kind: 'match', leave: { lost: 450, warning: true, blockedUntil: 0 } });
+    expect(parseProgress(JSON.stringify(p)).pending).toEqual(p.pending);
+    expect(applyMatch(p, { result: 'loss', secondsPlayed: 60 }, at(30)).pending).toMatchObject({ leave: { lost: 450 } });
+  });
+  it('formatCountdown', () => {
+    expect(formatCountdown(MIN5)).toBe('5:00');
+    expect(formatCountdown(61_000)).toBe('1:01');
+    expect(formatCountdown(1)).toBe('0:01');
+    expect(formatCountdown(-5)).toBe('0:00');
+  });
+});
+
 describe('abandono', () => {
   it('perde a multa', () => expect(xpAfterLeave(10_000)).toBe(10_000 - XP_RULES.leavePenalty));
   it('nunca cai de patente', () => {
@@ -143,9 +212,9 @@ describe('abandono', () => {
     expect(xpAfterLeave(0)).toBe(0);
   });
   it('applyLeave registra o perdido', () => {
-    const p = applyLeave({ xp: 1000, firstWinDay: '', pending: null, history: [] });
+    const p = applyLeave({ xp: 1000, firstWinDay: '', pending: null, history: [], leaves: [], blockedUntil: 0 });
     expect(p.xp).toBe(700);
-    expect(p.pending).toEqual({ kind: 'leave', lost: 300, fromLevel: 2, toLevel: 2 });
+    expect(p.pending).toEqual({ kind: 'leave', lost: 300, fromLevel: 2, toLevel: 2, warning: true, blockedUntil: 0 });
     expect(p.history[0]).toMatchObject({ result: 'leave', xp: -300 });
   });
 });
@@ -153,7 +222,7 @@ describe('abandono', () => {
 describe('progresso salvo', () => {
   const day = new Date(2026, 11, 8, 15);
   it('fim de partida soma XP, marca subida e a 1ª vitória do dia', () => {
-    const p = applyMatch({ xp: 0, firstWinDay: '', pending: null, history: [] }, { result: 'win', secondsPlayed: 900, kills: 8 }, day);
+    const p = applyMatch({ xp: 0, firstWinDay: '', pending: null, history: [], leaves: [], blockedUntil: 0 }, { result: 'win', secondsPlayed: 900, kills: 8 }, day);
     expect(p.xp).toBe(1880);
     expect(p.firstWinDay).toBe('2026-12-08');
     expect(p.pending).toMatchObject({ kind: 'match', fromLevel: 1, toLevel: 3 });
@@ -163,14 +232,14 @@ describe('progresso salvo', () => {
     expect(nextDay.pending?.kind === 'match' && nextDay.pending.xp.firstWin).toBe(true);
   });
   it('derrota não gasta a 1ª vitória do dia', () => {
-    const p = applyMatch({ xp: 0, firstWinDay: '', pending: null, history: [] }, { result: 'loss', secondsPlayed: 900 }, day);
+    const p = applyMatch({ xp: 0, firstWinDay: '', pending: null, history: [], leaves: [], blockedUntil: 0 }, { result: 'loss', secondsPlayed: 900 }, day);
     expect(p.firstWinDay).toBe('');
   });
   it('dado estragado volta ao padrão', () => {
     for (const raw of [null, '', '{', 'null', '5', '"x"', '{"xp":-3}', '{"xp":"9"}', '{"xp":1e999}'])
       expect(parseProgress(raw).xp).toBe(0);
     expect(parseProgress('{"xp":1234.9,"firstWinDay":"ontem","pending":{"kind":"leave","lost":1,"fromLevel":0,"toLevel":2}}'))
-      .toEqual({ xp: 1234, firstWinDay: '', pending: null, history: [] });
+      .toEqual({ xp: 1234, firstWinDay: '', pending: null, history: [], leaves: [], blockedUntil: 0 });
   });
   it('reportMatchEnd/reportLeave/takePending usando o armazenamento', () => {
     const kv = memKV();
@@ -189,10 +258,10 @@ describe('progresso salvo', () => {
     expect(loadProgress(null).xp).toBe(0);
   });
   it('acontecimento não visto não se perde (subida + abandono, duas partidas)', () => {
-    let p = applyMatch({ xp: 600, firstWinDay: '2026-12-08', pending: null, history: [] }, { result: 'win', secondsPlayed: 300 }, day); // 900: sobe 1→2
+    let p = applyMatch({ xp: 600, firstWinDay: '2026-12-08', pending: null, history: [], leaves: [], blockedUntil: 0 }, { result: 'win', secondsPlayed: 300 }, day); // 900: sobe 1→2
     p = applyLeave(p);
-    expect(p.pending).toEqual({ kind: 'leave', lost: 200, fromLevel: 1, toLevel: 2 });
-    let q = applyMatch({ xp: 0, firstWinDay: '', pending: null, history: [] }, { result: 'win', secondsPlayed: 600 }, day);
+    expect(p.pending).toEqual({ kind: 'leave', lost: 200, fromLevel: 1, toLevel: 2, warning: true, blockedUntil: 0 });
+    let q = applyMatch({ xp: 0, firstWinDay: '', pending: null, history: [], leaves: [], blockedUntil: 0 }, { result: 'win', secondsPlayed: 600 }, day);
     q = applyMatch(q, { result: 'loss', secondsPlayed: 600, kills: 2 }, day);
     expect(q.pending).toMatchObject({ kind: 'match', fromLevel: 1, xp: { base: 1500, bonus: 20, total: 1520, firstWin: true, perf: { kills: 20 } } });
     expect(mergePending(null, q.pending!)).toBe(q.pending);
