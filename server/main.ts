@@ -12,6 +12,7 @@ import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { execFile } from 'node:child_process';
+import { startTunnel } from './tunnel';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { parseClientMsg, PROTOCOL, SNAP_RATE, WS_PATH, type ServerMsg } from '../src/net/protocol';
@@ -140,6 +141,16 @@ server.listen(PORT, () => {
   // iniciar-servidor.bat pede para abrir o navegador só agora, com o servidor pronto
   if (process.env.SFBR_ABRIR === '1' && process.platform === 'win32') {
     execFile('cmd', ['/c', 'start', '', `http://localhost:${PORT}`], () => { /* sem navegador: segue */ });
+  }
+  // jogar-pela-internet.bat: cria o link para o amigo de outra casa
+  if (process.env.SFBR_TUNEL) {
+    startTunnel(process.env.SFBR_TUNEL, PORT, (url) => {
+      console.log('\n  ##################### LINK PARA O SEU AMIGO #####################');
+      console.log(`  ${url}`);
+      console.log('  Mande esse link para ele abrir no navegador (funciona em qualquer internet).');
+      console.log('  O link muda toda vez que você abre o servidor e para quando fecha esta janela.');
+      console.log('  ##################################################################\n');
+    });
   }
 });
 server.on('error', (e: NodeJS.ErrnoException) => {
