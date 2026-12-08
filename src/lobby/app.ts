@@ -9,7 +9,7 @@ import { applyPreset, loadSettings, matchPreset, PRESETS, RANGES, type PresetNam
 import { CHARACTERS, MAPS, MODES, MY_ID, characterById, findPlayer, createMockRooms, isFull, mapById, mapsForMode, modeById, roomCount, type GameMap, type ModeId, type Player, type Room } from './data';
 import { h, toast, trustedSvg } from './dom';
 import { CATEGORIES, SLOT_NAMES, equip, isEquipped, statBars, unequipGrenade, weaponsOf } from './armory';
-import { gunSvg } from './gunArt';
+import { gunPic, gunSvg } from './gunArt';
 import { gameUrl } from './launch';
 import { CharacterPreview } from './preview';
 import { cleanName, loadProfile, NAME_MAX, PROFILE_KEY, saveProfile, type Profile } from './profile';
@@ -578,7 +578,7 @@ export class Lobby {
     const p = catalogEntry(this.loadout.primary)!, s = catalogEntry(this.loadout.secondary)!;
     const nades = this.loadout.grenades.map((id) => catalogEntry(id)!);
     return h('button', { class: 'loadout-mini', onclick: () => this.openArmory(), 'aria-label': `Equipamento: ${p.name}, ${s.name}. Abrir Armazém` },
-      trustedSvg(gunSvg(p), 'gun'),
+      gunPic(p),
       h('span', { class: 'lm-text' }, h('b', {}, p.name), h('small', {}, `${s.name} · ${nades.length ? nades.map((g) => g.name.replace('Granada de ', '')).join(' + ') : 'sem granadas'}`)),
       h('span', { class: 'swap' }, 'ARMAZÉM'));
   }
@@ -590,7 +590,7 @@ export class Lobby {
       h('div', { class: `ls-slot${on ? ' on' : ''}` },
         h('button', { class: 'ls-main', onclick: onPick, 'data-focus': focus },
           h('small', {}, label),
-          id ? trustedSvg(gunSvg(catalogEntry(id)!), 'gun') : h('span', { class: 'gun empty' }, 'vazio'),
+          id ? gunPic(catalogEntry(id)!) : h('span', { class: 'gun empty' }, 'vazio'),
           h('b', {}, id ? catalogEntry(id)!.name : 'Escolher')),
         onClear && id ? h('button', { class: 'ls-x', 'aria-label': `Tirar ${catalogEntry(id)!.name}`, onclick: onClear }, '✕') : null);
     const strip = h('div', { class: 'ls' },
@@ -610,7 +610,7 @@ export class Lobby {
           if (this.armory.lastClick === e.id) { if (!(e.slot !== 'grenade' && isEquipped(this.loadout, e.id))) this.equipSelected(e); return; }
           this.armory.selected = this.armory.lastClick = e.id; this.renderLayer();
         } },
-      trustedSvg(gunSvg(e), 'gun'),
+      gunPic(e),
       h('b', {}, e.name),
       isEquipped(l, e.id) && h('em', { class: 'tag ok' }, 'EQUIPADA'))));
     return this.panelShell('Armazém', [strip, tabs, h('div', { class: 'armory-body' }, grid, this.gunDetail(sel))], { wide: true });
@@ -629,15 +629,14 @@ export class Lobby {
         on ? 'EQUIPADA' : `EQUIPAR COMO ${SLOT_NAMES[e.slot].toUpperCase()}`);
     }
     return h('div', { class: 'gun-detail' },
-      trustedSvg(gunSvg(e), 'gun big'),
+      gunPic(e, 'gun big'),
       h('h3', {}, e.name),
       h('p', { class: 'muted' }, e.blurb),
       h('div', { class: 'stats' }, ...statBars(e).map((b) =>
         h('div', { class: 'stat' }, h('span', {}, b.label), h('i', { style: `--x:${Math.round(b.value * 100)}%` }), h('output', {}, b.text)))),
       actions,
       e.slot === 'primary' ? h('p', { class: 'muted' }, 'A arma principal aparece na mão do seu personagem.') : null,
-      // honesto: o jogo ainda não usa o catálogo novo (a parte do jogo está fazendo isso)
-      h('p', { class: 'muted' }, 'Clique de novo numa arma para equipar. As armas novas entram na partida na próxima atualização do jogo.'));
+      h('p', { class: 'muted' }, 'Clique de novo numa arma para equipar. A partida começa com as armas equipadas.'));
   }
 
   private equipSelected(e: CatalogEntry, grenadeIndex?: number): void {
@@ -667,13 +666,13 @@ export class Lobby {
         const pr = weaponPrice(e);
         return h('button', { class: `gun-tile${e.id === sel.id ? ' on' : ''}`, 'aria-pressed': String(e.id === sel.id), 'data-focus': `shop-gun-${e.id}`,
           onclick: () => { sh.selected = e.id; this.renderLayer(); } },
-          trustedSvg(gunSvg(e), 'gun'), h('b', {}, e.name),
+          gunPic(e), h('b', {}, e.name),
           pr.starter ? h('em', { class: 'tag ok' }, 'PADRÃO') : cr(pr.permanent));
       }));
       const pr = weaponPrice(sel);
       const row = (label: string, v: number) => h('div', { class: 'price-row' }, h('span', {}, label), cr(v), h('button', { class: 'btn ghost', disabled: true }, 'EM BREVE'));
       const detail = h('div', { class: 'gun-detail shop-detail' },
-        trustedSvg(gunSvg(sel), 'gun big'), h('h3', {}, sel.name), h('p', { class: 'muted' }, sel.blurb),
+        gunPic(sel, 'gun big'), h('h3', {}, sel.name), h('p', { class: 'muted' }, sel.blurb),
         pr.starter
           ? h('p', {}, 'Arma padrão: já vem com a conta, de graça.')
           : h('div', { class: 'prices' },
