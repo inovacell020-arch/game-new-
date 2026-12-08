@@ -100,6 +100,8 @@ export class OnlineGame {
   side: Side = 'A';
   started = false;
   over = false;
+  /** a conexão caiu sozinha (servidor fechou ou rede caiu): sair não é abandono */
+  lost = false;
   score = { A: 0, B: 0 };
   scoreLimit = 0;
   endsAt = 0;
@@ -136,7 +138,7 @@ export class OnlineGame {
     document.body.append(this.el.top, this.el.feed, this.el.board, this.el.status);
     document.body.classList.add('online');
     this.off = d.net.on(this.onMsg);
-    d.net.onClose = (why) => { if (!this.over) this.status(`${why} Volte ao lobby e entre de novo.`); };
+    d.net.onClose = (why) => { this.lost = true; if (!this.over) this.status(`${why} Volte ao lobby e entre de novo.`); };
   }
 
   /** entra na partida com as armas escolhidas */
