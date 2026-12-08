@@ -36,7 +36,8 @@ echo.
 echo  Se o Windows perguntar sobre o Firewall, marque "Redes privadas" e clique em Permitir.
 echo  Seu amigo abre no navegador dele o endereco "Amigo na mesma rede" que aparece abaixo.
 echo.
-start "" cmd /c "timeout /t 5 >nul & start http://localhost:8080"
+echo  O navegador abre sozinho quando o servidor ficar pronto (uns 15 segundos).
+set SFBR_ABRIR=1
 node dist-server/main.js
 echo.
 echo  O servidor parou.
