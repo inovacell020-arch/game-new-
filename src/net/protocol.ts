@@ -50,7 +50,7 @@ export type ClientMsg =
   // partida
   | { t: 'enter'; room: number; loadout: Loadout }
   | { t: 'st'; p: Vec3; v: Vec3; yaw: number; pitch: number; h: number; w: string }
-  | { t: 'shot'; w: string; o: Vec3; d: Vec3; rt: number; hits: { id: string; d: Vec3 }[] }
+  | { t: 'shot'; w: string; o: Vec3; d: Vec3; rt: number; n: number; hits: { id: string; d: Vec3 }[] }
   | { t: 'nade'; g: string; p: Vec3; v: Vec3 }
   | { t: 'quit' };
 
@@ -101,7 +101,8 @@ export type ServerMsg =
   | { t: 'snap'; s: number; ps: SnapPlayer[] }
   | { t: 'fx'; id: string; w: string; o: Vec3; d: Vec3 }
   | { t: 'nade'; id: string; g: string; p: Vec3; v: Vec3 }
-  | { t: 'hit'; zone: 'head' | 'torso' | 'arm' | 'leg'; killed: boolean }
+  /** n = número do tiro (o mesmo que o navegador mandou), para contar a precisão */
+  | { t: 'hit'; zone: 'head' | 'torso' | 'arm' | 'leg'; killed: boolean; n: number }
   | { t: 'hurt'; hp: number; from: Vec3 }
   | { t: 'hp'; hp: number }
   | { t: 'kill'; killer: string; victim: string; w: string; zone: string }
@@ -143,7 +144,7 @@ export function parseClientMsg(raw: string): ClientMsg | null {
     case 'st':
       return isVec3(m.p) && isVec3(m.v, 100) && num(m.yaw) && num(m.pitch) && num(m.h) && str(m.w, 30) ? m as ClientMsg : null;
     case 'shot':
-      return str(m.w, 30) && isVec3(m.o) && isVec3(m.d, 2) && num(m.rt) && Array.isArray(m.hits) && m.hits.length <= 12 &&
+      return str(m.w, 30) && isVec3(m.o) && isVec3(m.d, 2) && num(m.rt) && num(m.n) && Array.isArray(m.hits) && m.hits.length <= 12 &&
         m.hits.every((h: { id?: unknown; d?: unknown }) => !!h && str(h.id, 20) && isVec3(h.d, 2)) ? m as ClientMsg : null;
     case 'nade': return str(m.g, 30) && isVec3(m.p) && isVec3(m.v, 100) ? m as ClientMsg : null;
     default: return null;

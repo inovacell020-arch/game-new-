@@ -152,7 +152,7 @@ const online = launch && new URLSearchParams(location.search).get('online') === 
     net: new NetClient({ name: loadProfile(readKey(PROFILE_KEY)).name, level: rankInfo(loadProgress().xp).level }),
     roomId: launch.roomId, scene: gfx.scene, camera: gfx.camera, physics, combat, effects, sfx, surfaces: level.surfaces,
     showNade: (id, from, vel) => { const g = GRENADES[id]; if (g) spawnNade(g, from, vel); },
-    confirmedHit: (zone, killed) => { countHit(zone, killed); showHitmarker(zone, killed); if (killed) $('kills').textContent = String(combat.kills); },
+    confirmedHit: (zone, killed, shot) => { countHit(zone, killed, shot); showHitmarker(zone, killed); if (killed) $('kills').textContent = String(combat.kills); },
     notice: (k, t) => notice(k, t),
     finished: (end, me, result) => finishOnline(end.board.length, me, result),
   })
@@ -169,9 +169,9 @@ const weapon = new Arsenal({
   surfaces: level.surfaces, noDecal: level.approxColliders, targets: online ? online.targets : combat.targets,
 }, loadLoadout());
 let hitTimer = 0, headshots = 0, shotsHit = 0, lastHitShot = -1;
-function countHit(zone: HitZone, killed: boolean) {
+function countHit(zone: HitZone, killed: boolean, shot = weapon.shotsFired) {
   // precisão: conta tiros que acertaram (vários bagos da escopeta = um tiro)
-  if (weapon.shotsFired !== lastHitShot) { lastHitShot = weapon.shotsFired; shotsHit++; }
+  if (shot !== lastHitShot) { lastHitShot = shot; shotsHit++; }
   if (killed && zone === 'head') headshots++;
 }
 weapon.onHit = (zone, killed) => {
@@ -411,7 +411,7 @@ addEventListener('wheel', (e) => {
 
 // parte do recuo fica: a mira sobe um pouco a cada tiro (o resto volta pela mola)
 weapon.onShot = (def) => {
-  online?.shot(def);
+  online?.shot(def, weapon.shotsFired);
   pitch = Math.min(1.5, pitch + def.kickPitch * 0.3);
   // tiro faz barulho: os bots vêm conferir (com supressor, não escutam)
   if (!def.suppressed) combat.heardShot(physics.player.feet);

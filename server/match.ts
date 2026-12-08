@@ -57,13 +57,16 @@ class MP {
 
 export class Match {
   readonly players = new Map<string, MP>();
-  readonly startedAt: number;
-  readonly endsAt: number;
+  startedAt: number;
+  endsAt: number;
+  /** o relógio só começa quando o primeiro jogador entra (o mapa demora a montar) */
+  private clockOn = false;
   readonly scoreLimit: number;
   score = { A: 0, B: 0 };
   over = false;
   private nades: GrenadeSim;
-  private nadeOwner = new Map<number, string>();
+  /** quem jogou cada granada (guarda o time: o dono pode sair antes do estouro) */
+  private nadeOwner = new Map<number, { id: string; side: Side }>();
   private lastTick: number;
   private tmp = new THREE.Vector3();
   private ray = new THREE.Ray();
@@ -96,6 +99,11 @@ export class Match {
       secondary: okGun(loadout.secondary, 2) ? loadout.secondary : 'pistol',
       grenades: loadout.grenades.filter((g) => GRENADES[g]).slice(0, 4),
     };
+    if (!this.clockOn) {
+      this.clockOn = true;
+      const len = this.endsAt - this.startedAt;
+      this.startedAt = this.host.now(); this.endsAt = this.startedAt + len;
+    }
     const first = !p.entered;
     p.entered = true; p.connected = true;
     if (first) this.spawn(p, false);
@@ -117,6 +125,7 @@ export class Match {
     const p = this.players.get(id);
     if (!p) return;
     this.players.delete(id);
+    if (!this.teams) this.ffaLeader();
     this.broadcast({ t: 'left', id });
     if (!this.over && this.players.size === 0) this.finish();
     else if (!this.over) this.broadcast({ t: 'score', score: this.score, board: this.board() });
@@ -139,7 +148,7 @@ export class Match {
     if (p.awaitSpawn) {
       // mensagens que saíram antes do renascer ainda chegam: só aceita depois que ele estiver no lugar novo
       if (Math.hypot(x - p.feet.x, z - p.feet.z) > 3) return;
-      p.awaitSpawn = false; p.lastSt = now;
+      p.awaitSpawn = false; // lastSt fica a hora do renascer: a folga cobre o tempo desde então
     }
     const dt = Math.min(1, Math.max(1 / 60, (now - p.lastSt) / 1000));
     const horiz = Math.hypot(x - p.feet.x, z - p.feet.z), vert = Math.abs(y - p.feet.y);
@@ -222,7 +231,7 @@ export class Match {
       // parede no meio? (as caixas que quebram não seguram tiro no servidor)
       const wall = this.map.walls.raycast(origin, dir, hit.distance);
       if (wall && wall.distance < hit.distance - 0.05) continue;
-      this.damage(t, zoneDamage(m.w, hit.zone), p, hit.zone, m.w, origin);
+      this.damage(t, zoneDamage(m.w, hit.zone), p, hit.zone, m.w, origin, m.n);
       if (!t.alive) break; // morreu: os outros bagos não contam de novo
     }
   }
@@ -238,12 +247,12 @@ export class Match {
     return null;
   }
 
-  private damage(t: MP, amount: number, by: MP | null, zone: HitZone, w: string, from: THREE.Vector3) {
+  private damage(t: MP, amount: number, by: MP | null, zone: HitZone, w: string, from: THREE.Vector3, shot = -1) {
     if (!t.alive || amount <= 0) return;
     const killed = t.health.damage(amount);
     if (by && by !== t) t.damagers.set(by.seat.id, (t.damagers.get(by.seat.id) ?? 0) + amount);
     this.host.send(t.seat.id, { t: 'hurt', hp: Math.ceil(t.health.hp), from: vec(from) });
-    if (by && by !== t) this.host.send(by.seat.id, { t: 'hit', zone, killed });
+    if (by && by !== t) this.host.send(by.seat.id, { t: 'hit', zone, killed, n: shot });
     if (!killed) return;
     t.deaths++;
     t.respawnAt = this.host.now() + RESPAWN_S * 1000;
@@ -252,7 +261,7 @@ export class Match {
       credit.kills++;
       if (zone === 'head') credit.headshots++;
       if (this.teams) this.score[credit.seat.side]++;
-      else this.score.A = Math.max(this.score.A, credit.kills);
+      else this.ffaLeader();
     }
     for (const [id, dmg] of t.damagers) {
       const a = this.players.get(id);
@@ -275,13 +284,14 @@ export class Match {
     if (pos.distanceTo(p.eye()) > 2 || vel.length() > 25) return;
     p.nades.splice(i, 1);
     const g = this.nades.throw(def, pos, vel);
-    this.nadeOwner.set(g.id, p.seat.id);
+    this.nadeOwner.set(g.id, { id: p.seat.id, side: p.seat.side });
     this.broadcast({ t: 'nade', id: p.seat.id, g: m.g, p: m.p, v: m.v }, p.seat.id);
   }
 
   private detonate = (g: LiveGrenade) => {
-    const owner = this.players.get(this.nadeOwner.get(g.id) ?? '') ?? null;
+    const thrower = this.nadeOwner.get(g.id);
     this.nadeOwner.delete(g.id);
+    const owner = thrower ? this.players.get(thrower.id) ?? null : null;
     if (g.def.kind !== 'frag') return; // luz e fumaça: cada navegador mostra o efeito
     const r = g.def.radius + 0.5;
     const from = g.pos.clone().setY(Math.max(g.pos.y, 0.6));
@@ -289,7 +299,7 @@ export class Match {
     for (const t of this.players.values()) {
       if (!t.alive || !t.entered) continue;
       // fogo amigo desligado no Equipe vs Equipe (a própria granada ainda machuca)
-      if (owner && t !== owner && !this.enemies(owner, t)) continue;
+      if (thrower && t.seat.id !== thrower.id && this.teams && t.seat.side === thrower.side) continue;
       const dist = t.eye(eye).distanceTo(from);
       if (dist > r) continue;
       dir.copy(eye).sub(from);
@@ -306,10 +316,14 @@ export class Match {
 
   private spawn(p: MP, notify = true) {
     // ponto de nascimento mais longe dos inimigos vivos
+    // (sem inimigo vivo: longe de quem já está no mapa, para ninguém nascer em cima do outro)
     let best = this.map.spawns[0], bestD = -1;
+    const others = [...this.players.values()].filter((o) => o !== p && o.entered && o.alive);
+    const foes = others.filter((o) => this.enemies(p, o));
+    const ref = foes.length ? foes : others;
     for (const s of this.map.spawns) {
       let near = Infinity;
-      for (const o of this.players.values()) if (o.entered && o.alive && this.enemies(p, o)) near = Math.min(near, o.feet.distanceTo(s));
+      for (const o of ref) near = Math.min(near, o.feet.distanceTo(s));
       if (near > bestD) { bestD = near; best = s; }
     }
     p.feet.copy(best);
@@ -354,6 +368,9 @@ export class Match {
       .map((p) => ({ id: p.seat.id, name: p.seat.name, side: p.seat.side, kills: p.kills, deaths: p.deaths, assists: p.assists, headshots: p.headshots, level: p.seat.level }))
       .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.assists - a.assists);
   }
+
+  /** Todos contra Todos: o placar de cima mostra os abates de quem lidera */
+  private ffaLeader() { this.score.A = Math.max(0, ...[...this.players.values()].map((p) => p.kills)); }
 
   private checkEnd() {
     const top = this.teams ? Math.max(this.score.A, this.score.B) : Math.max(0, ...[...this.players.values()].map((p) => p.kills));

@@ -86,13 +86,13 @@ export interface OnlineDeps {
   /** granada de outro jogador: o jogo mostra o voo e o estouro */
   showNade(id: string, from: THREE.Vector3, vel: THREE.Vector3): void;
   /** confirmação de acerto do servidor (marcador na mira) */
-  confirmedHit(zone: HitZone, killed: boolean): void;
+  confirmedHit(zone: HitZone, killed: boolean, shot: number): void;
   notice(kicker: string, title: string): void;
   /** fim da partida: o jogo dá o XP e volta ao lobby */
   finished(end: Extract<ServerMsg, { t: 'end' }>, me: ScoreLine | undefined, result: 'win' | 'draw' | 'loss'): void;
 }
 
-interface PendingShot { w: string; o: Vec3; d: Vec3; rt: number; hits: { id: string; d: Vec3 }[] }
+interface PendingShot { w: string; o: Vec3; d: Vec3; rt: number; n: number; hits: { id: string; d: Vec3 }[] }
 
 export class OnlineGame {
   readonly root = new THREE.Group();
@@ -208,7 +208,7 @@ export class OnlineGame {
         break;
       case 'fx': this.remoteShot(m.id, m.w, m.o, m.d); break;
       case 'nade': if (GRENADES[m.g]) this.d.showNade(m.g, new THREE.Vector3(...m.p), new THREE.Vector3(...m.v)); break;
-      case 'hit': if (m.killed) c.kills++; this.d.confirmedHit(m.zone, m.killed); break;
+      case 'hit': if (m.killed) c.kills++; this.d.confirmedHit(m.zone, m.killed, m.n); break;
       case 'hurt': c.setServerHealth(m.hp, new THREE.Vector3(...m.from), '...'); break;
       case 'hp': if (c.playerAlive) c.setServerHealth(m.hp, null); break;
       case 'spawn': c.serverRespawn(new THREE.Vector3(...m.p)); break;
@@ -272,11 +272,11 @@ export class OnlineGame {
   private renderTime() { return this.d.net.serverNow() - INTERP_MS; }
 
   /** a arma disparou: começa a anotar o tiro (os bagos chegam por `targets`) */
-  shot(def: WeaponDef) {
+  shot(def: WeaponDef, n: number) {
     if (!this.started || this.over) return;
     const cam = this.d.camera;
     cam.getWorldDirection(this.fwd);
-    this.current = { w: def.id, o: vec(cam.getWorldPosition(new THREE.Vector3())), d: vec(this.fwd, r3), rt: Math.round(this.renderTime()), hits: [] };
+    this.current = { w: def.id, o: vec(cam.getWorldPosition(new THREE.Vector3())), d: vec(this.fwd, r3), rt: Math.round(this.renderTime()), n, hits: [] };
     this.shots.push(this.current);
   }
 

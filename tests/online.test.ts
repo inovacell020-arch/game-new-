@@ -89,6 +89,17 @@ describe('salas no servidor', () => {
     expect(b.last('room')!.room!.teamB.map((p) => p.id)).toEqual([b.id]);
   });
 
+  it('sala nova com número reaproveitado não herda a senha da antiga', () => {
+    const s = setup();
+    const a = s.client('Alfa'), b = s.client('Bravo');
+    a.do({ t: 'create', name: 'Fechada', mode: 'tdm', mapId: 'porto', maxPlayers: 4, password: 'abc' });
+    const old = a.last('room')!.room!.id;
+    a.do({ t: 'create', name: 'Aberta', mode: 'tdm', mapId: 'porto', maxPlayers: 4, password: '' });
+    expect(a.last('room')!.room!.id).toBe(old);
+    b.do({ t: 'join', room: old, password: '' });
+    expect(b.last('room')?.room?.id).toBe(old);
+  });
+
   it('só o dono inicia e só com todos prontos', () => {
     const s = setup();
     const a = s.client('Alfa'), b = s.client('Bravo');
@@ -133,7 +144,7 @@ describe('partida online', () => {
     for (let i = 0; i < 12 && !killed; i++) {
       s.clock.add(150);
       // mira no peito de b (a olha para -z)
-      s.a.do({ t: 'shot', w: 'rifle', o, d: [0, -0.05, -1].map((n, _k, v) => n / Math.hypot(...v)) as [number, number, number], rt: 1e15, hits: [{ id: s.b.id, d: [0, -0.05 / Math.hypot(0.05, 1), -1 / Math.hypot(0.05, 1)] }] });
+      s.a.do({ t: 'shot', w: 'rifle', o, d: [0, -0.05, -1].map((n, _k, v) => n / Math.hypot(...v)) as [number, number, number], rt: 1e15, n: 1, hits: [{ id: s.b.id, d: [0, -0.05 / Math.hypot(0.05, 1), -1 / Math.hypot(0.05, 1)] }] });
       killed = !!s.a.all('hit').find((h) => h.killed);
     }
     expect(s.b.all('hurt').length).toBeGreaterThan(0);
@@ -151,12 +162,12 @@ describe('partida online', () => {
     walkTo(s, s.b, [6, 0, 22]); // fora da linha do tiro
     const o = eye([0, 0, 30]);
     s.clock.add(500);
-    s.a.do({ t: 'shot', w: 'rifle', o, d: [0, 0, -1], rt: 1e15, hits: [{ id: s.b.id, d: [0, 0, -1] }] });
+    s.a.do({ t: 'shot', w: 'rifle', o, d: [0, 0, -1], rt: 1e15, n: 1, hits: [{ id: s.b.id, d: [0, 0, -1] }] });
     // direção do bago muito longe da direção do tiro
     const toB = [6, 0, -8].map((n) => n / 10) as [number, number, number];
-    s.a.do({ t: 'shot', w: 'rifle', o, d: [0, 0, -1], rt: 1e15, hits: [{ id: s.b.id, d: toB }] });
+    s.a.do({ t: 'shot', w: 'rifle', o, d: [0, 0, -1], rt: 1e15, n: 1, hits: [{ id: s.b.id, d: toB }] });
     // arma que não está no equipamento
-    s.a.do({ t: 'shot', w: 'sniper-s08', o, d: toB, rt: 1e15, hits: [{ id: s.b.id, d: toB }] });
+    s.a.do({ t: 'shot', w: 'sniper-s08', o, d: toB, rt: 1e15, n: 1, hits: [{ id: s.b.id, d: toB }] });
     expect(s.b.all('hurt')).toHaveLength(0);
   });
 
@@ -166,7 +177,7 @@ describe('partida online', () => {
     walkTo(s, s.b, [0, 0, 22]);
     s.clock.add(1000);
     const d: [number, number, number] = [0, -0.05 / Math.hypot(0.05, 1), -1 / Math.hypot(0.05, 1)];
-    for (let i = 0; i < 30; i++) s.a.do({ t: 'shot', w: 'rifle', o: eye([0, 0, 30]), d, rt: 1e15, hits: [{ id: s.b.id, d }] });
+    for (let i = 0; i < 30; i++) s.a.do({ t: 'shot', w: 'rifle', o: eye([0, 0, 30]), d, rt: 1e15, n: 1, hits: [{ id: s.b.id, d }] });
     expect(s.b.all('hurt').length).toBeLessThanOrEqual(2);
   });
 
@@ -188,7 +199,7 @@ describe('partida online', () => {
     const o = eye(pa);
     const dir: [number, number, number] = [0, 0, -1];
     expect(map.walls.raycast(new THREE.Vector3(...o), new THREE.Vector3(...dir), 40)).not.toBeNull();
-    s.a.do({ t: 'shot', w: 'rifle', o, d: dir, rt: 1e15, hits: [{ id: s.b.id, d: dir }] });
+    s.a.do({ t: 'shot', w: 'rifle', o, d: dir, rt: 1e15, n: 1, hits: [{ id: s.b.id, d: dir }] });
     expect(s.b.all('hurt')).toHaveLength(0);
   });
 
@@ -209,6 +220,14 @@ describe('partida online', () => {
     expect(end.board.map((l) => l.id).sort()).toEqual([s.a.id, s.b.id].sort());
     expect(s.a.last('room')!.room!.playing).toBe(false);
     expect(s.a.last('room')!.room!.teamA.every((p) => !p.ready)).toBe(true);
+  });
+
+  it('logo depois de renascer pode sair correndo', () => {
+    const s = inMatch();
+    const spawn = s.a.last('match')!.spawn;
+    s.clock.add(300); // o primeiro passo chega 300 ms depois do renascer
+    s.a.do({ t: 'st', p: [spawn[0] + 1.5, 0, spawn[2]], v: [0, 0, 0], yaw: 0, pitch: 0, h: PLAYER.stand, w: 'rifle' });
+    expect(s.a.last('fix')).toBeUndefined();
   });
 
   it('acaba no tempo', () => {

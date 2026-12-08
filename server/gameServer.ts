@@ -136,6 +136,8 @@ export class GameServer {
     const res = createRoom(this.rooms, { name: m.name, mode: m.mode, mapId: m.mapId, maxPlayers: m.maxPlayers, password: m.password }, this.me(s));
     if (!res.ok) { reply({ t: 'error', msg: res.reason }); return; }
     this.rooms = res.rooms.map((r) => (r.id === res.room.id ? { ...r, ping: 0 } : r));
+    // o número da sala pode ser reaproveitado: nunca herda a senha de uma sala antiga
+    this.passwords.delete(res.room.id);
     if (m.password.trim()) this.passwords.set(res.room.id, m.password.trim());
     this.cleanup();
     this.changed();

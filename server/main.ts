@@ -76,7 +76,8 @@ const server = createServer(async (req, res) => {
     'cache-control': file.includes(`${sep}assets${sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache',
   });
   if (req.method === 'HEAD') { res.end(); return; }
-  createReadStream(file).pipe(res);
+  // arquivo sumiu no meio (ex.: jogo sendo montado de novo): encerra só este pedido
+  createReadStream(file).on('error', () => res.destroy()).pipe(res);
 });
 
 const wss = new WebSocketServer({ server, path: WS_PATH, maxPayload: 16 * 1024 });
