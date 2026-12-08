@@ -17,12 +17,13 @@ import { changeRoomMap, createRoom, filterRooms, joinRoom, leaveAll, quickMatch,
 import { mapThumbSvg } from './thumbs';
 import type { Account, Result } from '../account/accounts';
 import { LobbyMusic } from './music';
+import { friendsApi, type FriendsApi, type PlayerCard } from '../account/friends';
 import { CR_RULES, CURRENCY, RARITY, RENT_DAYS, SELL_RATE, SKINS, crForMatch, weaponPrice, type Skin } from './shop';
 
 /** Mesma chave que o jogo usa (src/main.ts). Se o jogo mudar a versão, mude aqui também. */
 export const GAME_SETTINGS_KEY = 'sfbr-graficos-v3';
 
-type Panel = 'none' | 'maps' | 'rooms' | 'create' | 'settings' | 'characters' | 'armory' | 'ranks' | 'shop';
+type Panel = 'none' | 'maps' | 'rooms' | 'create' | 'settings' | 'characters' | 'armory' | 'ranks' | 'shop' | 'friends';
 /** painéis que deixam o personagem à vista (o 3D continua desenhando) */
 const SIDE_PANELS: readonly Panel[] = ['characters', 'armory'];
 
@@ -55,6 +56,12 @@ export class Lobby {
   /** lastClick: última arma clicada pelo jogador (o 2º clique nela equipa; a escolhida automaticamente não) */
   private readonly music: LobbyMusic;
   private lastMusic = 0.5;
+  // amigos: FriendsApi da parte de contas (versão local por enquanto; servidor depois)
+  private readonly friendsApi: FriendsApi = friendsApi();
+  private fr = { tab: 'amigos' as 'amigos' | 'busca' | 'pendentes', q: '', me: null as { id: string; nick: string } | null,
+    list: [] as PlayerCard[], incoming: [] as PlayerCard[], outgoing: [] as PlayerCard[], results: [] as PlayerCard[], removing: '' };
+  private frSearchTimer = 0;
+  private frOff: () => void = () => {};
   private shop: { tab: 'armas' | 'skins' | 'ganhar'; cls: WeaponClass; selected: string } = { tab: 'armas', cls: 'rifle', selected: 'rifle' };
   private armory: { cls: WeaponClass; selected: string; grenadeSlot: number; lastClick: string } = { cls: 'rifle', selected: '', grenadeSlot: -1, lastClick: '' };
 
@@ -90,6 +97,9 @@ export class Lobby {
     // voltou de uma partida: mostra XP ganho ou a nova patente (o módulo limpa sozinho)
     showPendingRankUp(root);
     this.checkBlock(); // castigo por abandono: começa a contagem se houver
+    // amigos: carrega já (o botão mostra quantos pedidos chegaram) e acompanha mudanças
+    this.frOff = this.friendsApi.onChange(() => void this.refreshFriends());
+    void this.refreshFriends();
     addEventListener('storage', this.onStorage);
     addEventListener('resize', this.onResize);
   }
@@ -198,7 +208,9 @@ export class Lobby {
       h('button', { class: 'side-btn', onclick: () => this.openArmory() }, h('span', {}, 'Armazém')),
       h('button', { class: 'side-btn', onclick: () => this.open('ranks') }, h('span', {}, 'Ranking')),
       h('button', { class: 'side-btn', onclick: () => this.open('shop') }, h('span', {}, 'Loja'), h('em', {}, 'EM BREVE')),
-      soon('Missões'), soon('Amigos'),
+      soon('Missões'),
+      h('button', { class: 'side-btn', onclick: () => this.openFriends() }, h('span', {}, 'Amigos'),
+        this.fr.incoming.length ? h('em', { class: 'badge-count', 'aria-label': `${this.fr.incoming.length} pedidos de amizade` }, String(this.fr.incoming.length)) : null),
     );
   }
 
@@ -265,6 +277,7 @@ export class Lobby {
     else if (this.panel === 'armory') content = this.armoryPanel();
     else if (this.panel === 'ranks') content = this.ranksPanel();
     else if (this.panel === 'shop') content = this.shopPanel();
+    else if (this.panel === 'friends') content = this.friendsPanel();
     const prev = document.activeElement;
     const keepFocus = prev instanceof HTMLElement && this.el.layer.contains(prev);
     const focusKey = keepFocus ? prev.dataset.focus : undefined;
@@ -713,6 +726,98 @@ export class Lobby {
     toast(`${e.name} equipada.`);
   }
 
+  // ----- amigos (lista, busca por apelido ou ID, pedidos pendentes)
+
+  private async refreshFriends(): Promise<void> {
+    const api = this.friendsApi;
+    const [me, list, pend] = await Promise.all([api.me(), api.friends(), api.pending()]);
+    Object.assign(this.fr, { me, list, incoming: pend.incoming, outgoing: pend.outgoing });
+    if (this.fr.q) this.fr.results = await api.search(this.fr.q);
+    this.renderLeft();
+    if (this.panel === 'friends') this.renderLayer();
+  }
+
+  private openFriends(tab?: 'amigos' | 'busca' | 'pendentes'): void {
+    if (tab) this.fr.tab = tab;
+    else if (this.fr.incoming.length) this.fr.tab = 'pendentes';
+    this.open('friends');
+    void this.refreshFriends();
+  }
+
+  private async friendAction(fn: () => Promise<unknown>, ok?: string): Promise<void> {
+    try {
+      const res = await fn();
+      if (res && typeof res === 'object' && 'ok' in res && !(res as { ok: boolean }).ok) { toast((res as unknown as { reason: string }).reason, 'warn'); return; }
+      if (ok) toast(ok);
+    } catch { toast('Não deu certo agora. Tente de novo.', 'warn'); }
+    await this.refreshFriends();
+  }
+
+  private friendsPanel(): HTMLElement {
+    const f = this.fr, api = this.friendsApi;
+    const friendIds = new Set(f.list.map((p) => p.id)), sent = new Set(f.outgoing.map((p) => p.id)), got = new Set(f.incoming.map((p) => p.id));
+    const row = (p: PlayerCard, ...actions: (HTMLElement | null)[]) => h('div', { class: 'friend-row' },
+      h('span', { class: `dot ${p.online ? 'on' : ''}`, title: p.online ? 'Online' : 'Offline' }),
+      trustedSvg(rankBadge(p.level, 30), 'badge'),
+      h('span', { class: 'fr-who' }, h('b', {}, p.nick), h('small', {}, `ID ${p.id} · nível ${p.level} · ${p.online ? 'online' : 'offline'}`)),
+      h('span', { class: 'fr-act' }, ...actions));
+    const btn = (label: string, onclick: () => void, cls = 'btn small', focus = '') => h('button', { class: cls, onclick, 'data-focus': focus }, label);
+    const me = h('div', { class: 'my-id' },
+      h('span', {}, 'Seu ID: ', h('b', {}, f.me?.id ?? '…')),
+      btn('COPIAR', () => {
+        if (!f.me) return;
+        navigator.clipboard?.writeText(f.me.id).then(() => toast('ID copiado. Mande para seu amigo te adicionar.'), () => toast(`Seu ID: ${f.me!.id}`));
+      }, 'btn ghost small', 'copy-id'),
+      h('small', { class: 'muted' }, 'Seu amigo te acha pelo apelido ou por este ID.'));
+    const tab = (id: typeof f.tab, label: string) => h('button', { role: 'tab', 'data-focus': `fr-${id}`, 'aria-selected': String(f.tab === id), class: f.tab === id ? 'on' : '',
+      onclick: () => { f.tab = id; this.renderLayer(); } }, label);
+    const tabs = h('div', { class: 'tabs', role: 'tablist' },
+      tab('amigos', `Amigos (${f.list.length})`), tab('busca', 'Buscar'), tab('pendentes', `Pendentes${f.incoming.length ? ` (${f.incoming.length})` : ''}`));
+    let body: HTMLElement;
+    if (f.tab === 'amigos') {
+      body = f.list.length
+        ? h('div', { class: 'friend-list' }, ...f.list.map((p) => row(p,
+            btn('CONVIDAR', () => toast('Convite para sala: chega junto com o modo online.'), 'btn small', `inv-${p.id}`),
+            f.removing === p.id
+              ? btn('CONFIRMAR', () => { f.removing = ''; void this.friendAction(() => api.remove(p.id), `${p.nick} saiu da sua lista.`); }, 'btn small danger', `rm-${p.id}`)
+              : btn('REMOVER', () => { f.removing = p.id; this.renderLayer(); }, 'btn ghost small', `rm-${p.id}`))))
+        : h('p', { class: 'muted' }, 'Nenhum amigo ainda. Use a aba Buscar para adicionar pelo apelido ou ID.');
+    } else if (f.tab === 'busca') {
+      const input = h('input', { value: f.q, placeholder: 'Apelido ou ID (ex.: 48213907)', 'aria-label': 'Buscar jogador por apelido ou ID', maxlength: 24, 'data-focus': 'fr-q' });
+      input.addEventListener('input', () => {
+        f.q = input.value;
+        clearTimeout(this.frSearchTimer);
+        this.frSearchTimer = window.setTimeout(async () => { f.results = await api.search(f.q); if (this.panel === 'friends') this.renderLayer(); }, 250);
+      });
+      const q = f.q.trim().replace(/^#/, '');
+      const results = q.length < 2
+        ? h('p', { class: 'muted' }, 'Digite pelo menos 2 letras do apelido, ou o ID inteiro.')
+        : f.results.length
+          ? h('div', { class: 'friend-list' }, ...f.results.map((p) => row(p,
+              friendIds.has(p.id) ? h('em', { class: 'tag ok' }, 'AMIGO')
+                : sent.has(p.id) ? h('em', { class: 'tag' }, 'PEDIDO ENVIADO')
+                : got.has(p.id) ? btn('ACEITAR', () => void this.friendAction(() => api.accept(p.id), `${p.nick} agora é seu amigo.`), 'btn small', `ac-${p.id}`)
+                : btn('ADICIONAR', () => void this.friendAction(() => api.sendRequest(p.id), `Pedido enviado para ${p.nick}.`), 'btn small', `add-${p.id}`))))
+          : h('p', { class: 'muted' }, 'Ninguém encontrado com esse apelido ou ID.');
+      body = h('div', { class: 'friend-search' }, input, results);
+    } else {
+      body = h('div', {},
+        h('h3', {}, 'Pedidos recebidos'),
+        f.incoming.length
+          ? h('div', { class: 'friend-list' }, ...f.incoming.map((p) => row(p,
+              btn('ACEITAR', () => void this.friendAction(() => api.accept(p.id), `${p.nick} agora é seu amigo.`), 'btn small', `ac-${p.id}`),
+              btn('RECUSAR', () => void this.friendAction(() => api.decline(p.id)), 'btn ghost small', `dc-${p.id}`))))
+          : h('p', { class: 'muted' }, 'Nenhum pedido novo.'),
+        h('h3', {}, 'Pedidos enviados'),
+        f.outgoing.length
+          ? h('div', { class: 'friend-list' }, ...f.outgoing.map((p) => row(p,
+              h('em', { class: 'tag' }, 'ESPERANDO'),
+              btn('CANCELAR', () => void this.friendAction(() => api.decline(p.id)), 'btn ghost small', `cc-${p.id}`))))
+          : h('p', { class: 'muted' }, 'Você não tem pedidos esperando resposta.'));
+    }
+    return this.panelShell('Amigos', [me, tabs, body], { wide: true });
+  }
+
   // ----- loja (em breve): armas por CR (alugar ou para sempre, vender) e skins
 
   private shopPanel(): HTMLElement {
@@ -917,6 +1022,8 @@ export class Lobby {
     removeEventListener('resize', this.onResize);
     this.preview?.dispose();
     this.music.dispose();
+    this.frOff();
+    clearTimeout(this.frSearchTimer);
   }
 
   private setMusic(v: number): void {

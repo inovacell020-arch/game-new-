@@ -397,6 +397,23 @@ button.coins:hover { border-color: var(--accent); }
 .skin-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
 .skin-foot .tag { color: var(--muted); }
 
+/* ---------- amigos */
+.badge-count { font-style: normal; min-width: 20px; padding: 1px 6px; border-radius: 10px; background: var(--accent); color: #111; font-weight: 700; font-size: 12px; text-align: center; }
+.my-id { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; margin-bottom: 8px; background: rgba(255,255,255,.04); border: 1px solid var(--line); }
+.my-id b { font-size: 18px; letter-spacing: .12em; color: var(--accent); font-variant-numeric: tabular-nums; }
+.my-id small { flex-basis: 100%; }
+.friend-list { display: grid; gap: 6px; max-height: 50vh; overflow: auto; padding-right: 4px; }
+.friend-row { display: grid; grid-template-columns: 10px 30px 1fr auto; align-items: center; gap: 10px; padding: 8px 10px; background: rgba(255,255,255,.04); border: 1px solid var(--line); }
+.friend-row .dot { width: 10px; height: 10px; border-radius: 50%; background: #555; }
+.friend-row .dot.on { background: var(--good); box-shadow: 0 0 6px var(--good); }
+.fr-who { display: grid; min-width: 0; }
+.fr-who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fr-who small { color: var(--muted); font-size: 12px; }
+.fr-act { display: flex; gap: 6px; align-items: center; }
+.btn.small { padding: 6px 10px; font-size: 12px; }
+.btn.danger { background: #c0392b; color: #fff; }
+.friend-search { display: grid; gap: 10px; }
+.friend-search input { width: 100%; }
 /* ---- conta: entrar / criar conta (antes do lobby) */
 .auth { position: fixed; inset: 0; display: grid; place-items: center; padding: 20px; overflow: auto; }
 .auth > .bg, .auth > .vignette { position: fixed; }
