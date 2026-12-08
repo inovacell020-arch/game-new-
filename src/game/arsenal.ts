@@ -423,13 +423,17 @@ export class Arsenal {
     const t = performance.now() / 1000;
     const r = s.reloading ? Math.sin(s.reloadProgress * Math.PI) : 0;
     const a = this.aimT * this.aimT * (3 - 2 * this.aimT);
-    const sway = Math.min(1, moveSpeed / 7) * (1 - a * 0.8);
+    const sway = Math.min(1, moveSpeed / 7) * (1 - a * 0.9);
     const low = this.lower * this.lower;
-    // mirando: a arma vai para o centro, com a mira na altura do olho
+    // mirando: a arma vem para o centro e encosta no rosto, com a mira na
+    // linha do olho e bem perto (a janela da holográfica ocupa boa parte da
+    // tela, o corpo da arma aparece embaixo). Luneta mantém o jeito antigo:
+    // ela some e entra a imagem da luneta.
     const sc = m.group.scale.x;
     const restX = THREE.MathUtils.lerp(m.rest.x, -m.sight.x * sc, a);
     const restY = THREE.MathUtils.lerp(m.rest.y, -m.sight.y * sc, a);
-    const restZ = THREE.MathUtils.lerp(m.rest.z, m.rest.z - 0.12, a);
+    const aimZ = this.def.scoped ? m.rest.z - 0.12 : -m.aimDist - m.sight.z * sc;
+    const restZ = THREE.MathUtils.lerp(m.rest.z, aimZ, a);
     // granada: pino tirado = mão recua; lançando = vai para a frente e some da tela
     let gz = 0, gy = 0, gx = 0, grx = 0;
     if (this.isGrenade && this.throwStage === 1) { gz = 0.06; gy = this.throwSoft ? -0.05 : 0.04; grx = this.throwSoft ? -0.3 : 0.5; }
@@ -439,9 +443,10 @@ export class Arsenal {
       if (this.throwT >= RELEASE_AT) gy -= 0.6; // já saiu da mão
     }
     m.group.position.set(
-      restX + gx + Math.sin(t * 9) * 0.008 * sway - THREE.MathUtils.clamp(look.dx * 0.00005, -0.02, 0.02) * (1 - a * 0.7),
-      restY + gy + Math.abs(Math.cos(t * 9)) * 0.008 * sway - r * 0.12 - low * 0.25 + THREE.MathUtils.clamp(look.dy * 0.00004, -0.02, 0.02) * (1 - a * 0.7),
-      restZ + gz + this.kick * m.kickBack * (1 - a * 0.4),
+      // perto do olho qualquer deslocamento aparece muito: mirando, o balanço quase some
+      restX + gx + Math.sin(t * 9) * 0.008 * sway - THREE.MathUtils.clamp(look.dx * 0.00005, -0.02, 0.02) * (1 - a * 0.9),
+      restY + gy + Math.abs(Math.cos(t * 9)) * 0.008 * sway - r * 0.12 - low * 0.25 + THREE.MathUtils.clamp(look.dy * 0.00004, -0.02, 0.02) * (1 - a * 0.9),
+      restZ + gz + this.kick * m.kickBack * (1 - a * 0.7),
     );
     // coice: sobe ~2.6° (escopeta/precisão ~7°), gira um pouco e volta em ~100 ms
     const k = this.kick * this.kick * (3 - 2 * this.kick); // suaviza a volta
