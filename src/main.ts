@@ -138,7 +138,7 @@ let onlineDone = false, onlineSeconds = 0;
 function leaveOnline() {
   if (!online || onlineDone) return;
   onlineDone = true;
-  if (online.started && !online.over && ownsData()) { try { reportLeave(); } catch { /* sem armazenamento */ } }
+  if (online.started && !online.over && !online.lost && ownsData()) { try { reportLeave(); } catch { /* sem armazenamento */ } }
   online.quit();
 }
 addEventListener('pagehide', () => leaveOnline());
