@@ -220,7 +220,7 @@ export class CharacterPreview {
     }
   }
 
-  /** Empurra o personagem para o lado (ex.: 0.22 = para a direita, abrindo espaço para um painel). */
+  /** Empurra o personagem para o lado, em fração da largura (o lobby usa 0.13 com o Armazém aberto). Só anima com o 3D ativo. */
   setShift(f: number): void { this.shiftTarget = f; }
 
   private applyShift(): void {

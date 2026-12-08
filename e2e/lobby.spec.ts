@@ -46,7 +46,7 @@ test('lobby: lista de salas e configurações salvas para o jogo', async ({ page
   expect(saved.bloom).toBe(true);
 });
 
-test('lobby: armazém equipa arma e granada, e o jogo lê o mesmo equipamento', async ({ page }) => {
+test('lobby: armazém equipa arma e granada e salva na chave que o jogo vai ler', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/lobby.html');

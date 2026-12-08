@@ -37,7 +37,9 @@ export class Lobby {
   private startTimer = 0; // dono simulado iniciando a partida
   private preview: CharacterPreview | null = null;
   private loadout: Loadout = loadLoadout();
-  private armory: { cls: WeaponClass; selected: string; grenadeSlot: number } = { cls: 'rifle', selected: '', grenadeSlot: 0 };
+  /** grenadeSlot: espaço de granada escolhido na faixa de cima, ou -1 (automático: primeiro vazio) */
+  /** lastClick: última arma clicada pelo jogador (o 2º clique nela equipa; a escolhida automaticamente não) */
+  private armory: { cls: WeaponClass; selected: string; grenadeSlot: number; lastClick: string } = { cls: 'rifle', selected: '', grenadeSlot: -1, lastClick: '' };
 
   private readonly el = {
     top: h('header', { class: 'topbar' }),
@@ -198,8 +200,8 @@ export class Lobby {
     // re-renderizou com o foco dentro: volta para o mesmo controle (marcado com data-focus);
     // painel novo ou controle sumiu: campo com autofocus, senão o primeiro botão
     const again = focusKey ? content.querySelector<HTMLElement>(`[data-focus="${focusKey}"]`) : null;
-    if (again) again.focus();
-    else if (!keepFocus || !prev.isConnected) (content.querySelector<HTMLElement>('[autofocus]') ?? content.querySelector<HTMLElement>('button'))?.focus();
+    if (again && !(again as HTMLButtonElement).disabled) again.focus();
+    else if (!keepFocus || !prev.isConnected || again) (content.querySelector<HTMLElement>('[autofocus]') ?? content.querySelector<HTMLElement>('button'))?.focus();
   }
 
   private panelShell(title: string, body: HTMLElement[], opts: { wide?: boolean; onClose?: () => void } = {}): HTMLElement {
@@ -479,8 +481,10 @@ export class Lobby {
 
   // ----- armazém (escolher e equipar armas)
 
-  private openArmory(cls?: WeaponClass, selected?: string): void {
+  private openArmory(cls?: WeaponClass, selected?: string, grenadeSlot = -1): void {
     const c = cls ?? catalogEntry(this.loadout.primary)!.cls;
+    this.armory.grenadeSlot = grenadeSlot;
+    this.armory.lastClick = '';
     this.armory.cls = c;
     this.armory.selected = selected ?? this.equippedOf(c) ?? weaponsOf(c)[0].id;
     this.open('armory');
@@ -512,27 +516,30 @@ export class Lobby {
   private armoryPanel(): HTMLElement {
     const a = this.armory, l = this.loadout;
     const sel = catalogEntry(a.selected) ?? weaponsOf(a.cls)[0];
-    const slot = (label: string, id: string | undefined, onPick: () => void, onClear?: () => void, focus = '') =>
-      h('div', { class: `ls-slot${id && id === sel.id ? ' on' : ''}` },
+    const slot = (label: string, id: string | undefined, on: boolean, onPick: () => void, onClear?: () => void, focus = '') =>
+      h('div', { class: `ls-slot${on ? ' on' : ''}` },
         h('button', { class: 'ls-main', onclick: onPick, 'data-focus': focus },
           h('small', {}, label),
           id ? trustedSvg(gunSvg(catalogEntry(id)!), 'gun') : h('span', { class: 'gun empty' }, 'vazio'),
           h('b', {}, id ? catalogEntry(id)!.name : 'Escolher')),
         onClear && id ? h('button', { class: 'ls-x', 'aria-label': `Tirar ${catalogEntry(id)!.name}`, onclick: onClear }, '✕') : null);
     const strip = h('div', { class: 'ls' },
-      slot(SLOT_NAMES.primary, l.primary, () => this.openArmory(catalogEntry(l.primary)!.cls, l.primary), undefined, 'slot-p'),
-      slot(SLOT_NAMES.secondary, l.secondary, () => this.openArmory('pistol', l.secondary), undefined, 'slot-s'),
-      ...Array.from({ length: MAX_GRENADES }, (_, i) => slot(`${SLOT_NAMES.grenade} ${i + 1}`, l.grenades[i], () => {
-        this.armory.grenadeSlot = Math.min(i, l.grenades.length);
-        this.openArmory('grenade', l.grenades[i]);
+      slot(SLOT_NAMES.primary, l.primary, sel.id === l.primary, () => this.openArmory(catalogEntry(l.primary)!.cls, l.primary), undefined, 'slot-p'),
+      slot(SLOT_NAMES.secondary, l.secondary, sel.id === l.secondary, () => this.openArmory('pistol', l.secondary), undefined, 'slot-s'),
+      // granada: destaca o espaço sendo editado (a mesma granada pode estar nos dois)
+      ...Array.from({ length: MAX_GRENADES }, (_, i) => slot(`${SLOT_NAMES.grenade} ${i + 1}`, l.grenades[i], a.cls === 'grenade' && a.grenadeSlot === Math.min(i, l.grenades.length), () => {
+        this.openArmory('grenade', l.grenades[i], Math.min(i, l.grenades.length));
       }, () => this.setLoadout(unequipGrenade(l, i)), `slot-g${i}`)));
     const tabs = h('div', { class: 'tabs', role: 'tablist' }, ...CATEGORIES.map((c) =>
       h('button', { role: 'tab', 'data-focus': `cat-${c.cls}`, 'aria-selected': String(c.cls === a.cls), class: c.cls === a.cls ? 'on' : '',
         onclick: () => this.openArmory(c.cls) }, c.name)));
     const grid = h('div', { class: 'gun-grid' }, ...weaponsOf(a.cls).map((e) =>
       h('button', { class: `gun-tile${e.id === sel.id ? ' on' : ''}`, 'aria-pressed': String(e.id === sel.id), 'data-focus': `gun-${e.id}`,
-        onclick: () => { this.armory.selected = e.id; this.renderLayer(); },
-        ondblclick: () => this.equipSelected(e) },
+        // 1º clique escolhe; clicar de novo na mesma arma equipa
+        onclick: () => {
+          if (this.armory.lastClick === e.id) { if (!(e.slot !== 'grenade' && isEquipped(this.loadout, e.id))) this.equipSelected(e); return; }
+          this.armory.selected = this.armory.lastClick = e.id; this.renderLayer();
+        } },
       trustedSvg(gunSvg(e), 'gun'),
       h('b', {}, e.name),
       isEquipped(l, e.id) && h('em', { class: 'tag ok' }, 'EQUIPADA'))));
@@ -558,11 +565,14 @@ export class Lobby {
       h('div', { class: 'stats' }, ...statBars(e).map((b) =>
         h('div', { class: 'stat' }, h('span', {}, b.label), h('i', { style: `--x:${Math.round(b.value * 100)}%` }), h('output', {}, b.text)))),
       actions,
-      e.slot === 'primary' ? h('p', { class: 'muted' }, 'A arma principal aparece na mão do seu personagem.') : null);
+      e.slot === 'primary' ? h('p', { class: 'muted' }, 'A arma principal aparece na mão do seu personagem.') : null,
+      // honesto: o jogo ainda não usa o catálogo novo (a parte do jogo está fazendo isso)
+      h('p', { class: 'muted' }, 'Clique de novo numa arma para equipar. As armas novas entram na partida na próxima atualização do jogo.'));
   }
 
   private equipSelected(e: CatalogEntry, grenadeIndex?: number): void {
-    const idx = e.slot === 'grenade' ? Math.min(grenadeIndex ?? this.armory.grenadeSlot, this.loadout.grenades.length, MAX_GRENADES - 1) : undefined;
+    const want = grenadeIndex ?? (this.armory.grenadeSlot >= 0 ? this.armory.grenadeSlot : undefined);
+    const idx = e.slot === 'grenade' && want !== undefined ? Math.min(want, this.loadout.grenades.length, MAX_GRENADES - 1) : undefined;
     this.setLoadout(equip(this.loadout, e.id, idx));
     toast(`${e.name} equipada.`);
   }
