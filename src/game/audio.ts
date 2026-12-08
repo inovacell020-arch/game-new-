@@ -2,10 +2,12 @@
 // Tiro = estalo + "corpo" de ruído + pancada grave + eco (reverb gerado).
 // Compressor no final deixa o som encorpado sem estourar.
 
-import type { WeaponId } from '../core/weapons';
 import type { Surface } from '../world/surfaces';
 
 type Ctx = AudioContext;
+
+/** timbre do tiro (cada tipo de arma soa diferente) */
+export type ShotSound = 'rifle' | 'smg' | 'shotgun' | 'shotgun-auto' | 'sniper' | 'mg' | 'pistol' | 'heavy-pistol' | 'suppressed';
 
 export class Sfx {
   private ctx?: Ctx;
@@ -78,25 +80,84 @@ export class Sfx {
   }
 
   /** tiro; dist > 0 = tiro de outra pessoa (mais baixo e atrasado pela distância) */
-  shot(id: WeaponId, dist = 0) {
+  shot(id: ShotSound, dist = 0) {
     if (!this.ready) return;
     const t = this.ctx!.currentTime + Math.min(0.2, dist / 340), r = 0.94 + Math.random() * 0.12;
     const out = dist > 0 ? this.distGain(dist * 0.6) : undefined;
-    if (id === 'rifle') {
-      this.burst(t, 0.012, 'highpass', 3500, 0.7, 1.4, 0.2, out);         // estalo
-      this.burst(t, 0.22, 'lowpass', 2600 * r, 0.8, 1.1, 0.9, out);       // corpo
-      this.tone(t, 150 * r, 42, 0.16, 1.2, 'sine', 0.4, out);             // pancada
-    } else if (id === 'shotgun') {
-      this.burst(t, 0.016, 'highpass', 2500, 0.7, 1.4, 0.2, out);
-      this.burst(t, 0.42, 'lowpass', 1500 * r, 0.9, 1.5, 1.2, out);
-      this.tone(t, 110 * r, 32, 0.3, 1.6, 'sine', 0.6, out);
-      this.burst(t + 0.45, 0.06, 'bandpass', 1800, 4, 0.35, 0.1, out);    // bombeada
-      this.burst(t + 0.6, 0.05, 'bandpass', 1300, 4, 0.4, 0.1, out);
-    } else {
-      this.burst(t, 0.01, 'highpass', 4200, 0.7, 1.1, 0.2, out);
-      this.burst(t, 0.14, 'lowpass', 3800 * r, 0.8, 0.8, 0.7, out);
-      this.tone(t, 190 * r, 60, 0.09, 0.8, 'sine', 0.3, out);
+    switch (id) {
+      case 'rifle': case 'mg':
+        this.burst(t, 0.012, 'highpass', 3500, 0.7, 1.4, 0.2, out);         // estalo
+        this.burst(t, id === 'mg' ? 0.26 : 0.22, 'lowpass', (id === 'mg' ? 2200 : 2600) * r, 0.8, 1.1, 0.9, out); // corpo
+        this.tone(t, (id === 'mg' ? 130 : 150) * r, 42, 0.16, 1.25, 'sine', 0.4, out); // pancada
+        break;
+      case 'smg':
+        this.burst(t, 0.01, 'highpass', 4200, 0.7, 1.1, 0.2, out);
+        this.burst(t, 0.13, 'lowpass', 3400 * r, 0.8, 0.85, 0.7, out);
+        this.tone(t, 210 * r, 70, 0.08, 0.8, 'sine', 0.3, out);
+        break;
+      case 'shotgun': case 'shotgun-auto':
+        this.burst(t, 0.016, 'highpass', 2500, 0.7, 1.4, 0.2, out);
+        this.burst(t, 0.42, 'lowpass', 1500 * r, 0.9, 1.5, 1.2, out);
+        this.tone(t, 110 * r, 32, 0.3, 1.6, 'sine', 0.6, out);
+        if (id === 'shotgun') {
+          this.burst(t + 0.45, 0.06, 'bandpass', 1800, 4, 0.35, 0.1, out);  // bombeada
+          this.burst(t + 0.6, 0.05, 'bandpass', 1300, 4, 0.4, 0.1, out);
+        }
+        break;
+      case 'sniper':
+        this.burst(t, 0.02, 'highpass', 3000, 0.7, 1.6, 0.3, out);
+        this.burst(t, 0.6, 'lowpass', 1800 * r, 0.8, 1.6, 1.6, out);
+        this.tone(t, 95 * r, 26, 0.5, 2, 'sine', 0.8, out);
+        this.burst(t + 0.7, 0.05, 'bandpass', 2000, 4, 0.3, 0.05, out);   // ferrolho
+        this.burst(t + 0.85, 0.05, 'bandpass', 1500, 4, 0.35, 0.05, out);
+        break;
+      case 'suppressed':
+        this.burst(t, 0.06, 'bandpass', 900 * r, 1.2, 0.7, 0.15, out);
+        this.burst(t, 0.02, 'highpass', 5000, 0.7, 0.25, 0, out);
+        this.tone(t, 160 * r, 60, 0.06, 0.4, 'sine', 0.1, out);
+        break;
+      default: // pistolas
+        this.burst(t, 0.01, 'highpass', 4200, 0.7, 1.1, 0.2, out);
+        this.burst(t, id === 'heavy-pistol' ? 0.26 : 0.14, 'lowpass', (id === 'heavy-pistol' ? 2400 : 3800) * r, 0.8, id === 'heavy-pistol' ? 1.2 : 0.8, 0.8, out);
+        this.tone(t, (id === 'heavy-pistol' ? 120 : 190) * r, 50, id === 'heavy-pistol' ? 0.2 : 0.09, id === 'heavy-pistol' ? 1.4 : 0.8, 'sine', 0.3, out);
     }
+  }
+
+  /** granada: tirar o pino (clique metálico + mola) */
+  pin() {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime;
+    this.burst(t, 0.03, 'bandpass', 3200, 6, 0.35, 0.05);
+    this.tone(t + 0.02, 2600, 1800, 0.08, 0.08, 'triangle', 0.05);
+  }
+
+  /** granada: lançamento (vento da mão) */
+  toss() { if (this.ready) this.burst(this.ctx!.currentTime, 0.18, 'bandpass', 700, 1.2, 0.25, 0.05); }
+
+  /** granada quicando no chão */
+  clink(dist: number, strength: number) {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime + Math.min(0.2, dist / 340), out = this.distGain(dist);
+    const k = Math.min(1, strength / 8);
+    this.tone(t, 1900 + Math.random() * 600, 1300, 0.07, 0.25 * k, 'triangle', 0.2, out);
+    this.burst(t, 0.03, 'bandpass', 2600, 3, 0.25 * k, 0.1, out);
+  }
+
+  /** granada de luz: estouro seco; perto = zumbido no ouvido */
+  flashbang(dist: number, ring: number) {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime + Math.min(0.2, dist / 340), out = this.distGain(dist * 0.4);
+    this.burst(t, 0.04, 'highpass', 2000, 0.7, 1.6, 0.4, out);
+    this.burst(t, 0.5, 'lowpass', 1400, 0.8, 1.1, 1.2, out);
+    if (ring > 0.05) this.tone(t + 0.05, 3400, 3300, 1 + ring * 3, 0.12 * ring, 'sine', 0);
+  }
+
+  /** granada de fumaça: chiado longo */
+  smokePop(dist: number) {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime, out = this.distGain(dist);
+    this.burst(t, 0.06, 'bandpass', 1200, 2, 0.4, 0.1, out);
+    this.burst(t + 0.05, 3.5, 'highpass', 2600, 0.5, 0.35, 0.3, out);
   }
 
   /** acertou um inimigo: estalo seco curto; no abate, mais grave e longo */

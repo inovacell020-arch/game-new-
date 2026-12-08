@@ -22,4 +22,6 @@ export interface PlayerInput {
   sprint: boolean;
   /** rotação horizontal em radianos; 0 olha para -Z */
   yaw: number;
+  /** multiplica a velocidade (arma pesada anda mais devagar); padrão 1 */
+  speedMult?: number;
 }

@@ -91,7 +91,7 @@ const STAND_EYE = 1.62, CROUCH_EYE = 1.0;
 
 /** yaw (0 olha para -Z) que aponta na direção d */
 export function yawTo(d: THREE.Vector3) { return Math.atan2(-d.x, -d.z); }
-function angleDiff(a: number, b: number) { let d = a - b; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return d; }
+export function angleDiff(a: number, b: number) { let d = a - b; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return d; }
 const at = (p: THREE.Vector3, h: number) => new THREE.Vector3(p.x, p.y + h, p.z);
 
 export class Bot {
@@ -123,6 +123,8 @@ export class Bot {
   private searchT = 0;
   private burst = 0;
   private fireT = 0.5;
+  /** segundos cego por granada de luz (não vê nem atira) */
+  blindFor = 0;
   private strafe = 1;
   private strafeT = 0;
   private stuckT = 0;
@@ -198,7 +200,7 @@ export class Bot {
     this.body.feet.copy(p); this.body.prevFeet.copy(p); this.body.velocity.set(0, 0, 0);
     this.health.reset();
     this.state = 'hunt'; this.seen = 0; this.visible = false; this.goal = null; this.via = null;
-    this.burst = 0; this.fireT = 0.6; this.ammo = BOT.mag; this.reloading = 0; this.crouching = false;
+    this.burst = 0; this.fireT = 0.6; this.blindFor = 0; this.ammo = BOT.mag; this.reloading = 0; this.crouching = false;
     this.huntT = 0; this.sinceSeen = Infinity; this.sinceHit = Infinity;
     this.stuckFrom.copy(p); this.stuckT = 0;
   }
@@ -282,7 +284,8 @@ export class Bot {
     const toPlayer = player.eye.clone().sub(eye);
     const dist = toPlayer.length();
     this.sightCheck -= dt;
-    if (this.sightCheck <= 0) {
+    if (this.blindFor > 0) { this.blindFor -= dt; this.visible = false; this.sightCheck = 0; }
+    else if (this.sightCheck <= 0) {
       this.sightCheck = 0.15;
       const ang = Math.abs(angleDiff(yawTo(toPlayer), this.yaw));
       const aware = this.state === 'combat' || this.state === 'cover' || this.sinceHit < 2;
@@ -404,7 +407,7 @@ export class Bot {
     const canFight = this.state === 'combat' || (this.state === 'cover' && !this.crouching) || (this.state === 'flank' && engaged);
     const suppress = !this.visible && this.sinceSeen < BOT.suppressFor && (this.state === 'search' || this.state === 'combat')
       && this.world.los(this.eye, at(this.lastKnown, 1.2));
-    if (this.reloading <= 0 && this.fireT <= 0 && player.alive && ((canFight && this.visible && engaged && aimYaw) || suppress)) {
+    if (this.reloading <= 0 && this.fireT <= 0 && player.alive && this.blindFor <= 0 && ((canFight && this.visible && engaged && aimYaw) || suppress)) {
       if (this.burst <= 0) {
         this.burst = BOT.burstMin + Math.floor(this.rng() * (BOT.burstMax - BOT.burstMin + 1));
         this.fireT = BOT.pauseMin + this.rng() * (BOT.pauseMax - BOT.pauseMin);

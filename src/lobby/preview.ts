@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { CatalogEntry } from '../core/catalog';
 import type { Character } from './data';
-import { gunShape } from './gunArt';
+import { buildGun, type GunModel } from '../game/gunModels';
 import { Choreographer, READY, type SupportTarget } from './pose';
 
 const DOWN = new THREE.Vector3(0, -1, 0);
@@ -74,7 +74,7 @@ export class CharacterPreview {
   private supportInit = false;
   private readonly mats: Mats;
   private readonly gunHolder = new THREE.Group();
-  private gunGeos: THREE.BufferGeometry[] = [];
+  private gunModel: GunModel | null = null;
   private readonly ring: THREE.Mesh;
   private readonly disposables: { dispose(): void }[] = [];
   private readonly resizeObs: ResizeObserver;
@@ -215,48 +215,28 @@ export class CharacterPreview {
     this.yawVel += 4; // pequeno giro de "troca"
   }
 
-  /** Monta a arma principal equipada a partir da mesma silhueta do Armazém. */
+  /** Monta a arma principal equipada com o mesmo modelo 3D do jogo (texturas e peças iguais). */
   setWeapon(e: CatalogEntry): void {
-    for (const g of this.gunGeos) g.dispose();
-    this.gunGeos = [];
+    this.gunModel?.dispose();
     this.gunHolder.clear();
-    const s = gunShape(e);
-    const { gun, dark } = this.mats;
-    const box = (w: number, h: number, d: number, mat: THREE.Material, y: number, z: number) => {
-      const geo = new RoundedBoxGeometry(w, h, d, 1, Math.min(0.012, w / 2, h / 2, d / 2));
-      this.gunGeos.push(geo);
-      this.part(this.gunHolder, geo, mat, 0, y, z);
-    };
-    // z cresce para a frente (cano). A empunhadura fica perto da origem (onde está a mão).
-    const stockLen = s.stock === 'full' ? 0.22 : s.stock === 'short' ? 0.12 : 0;
-    const z0 = -s.body * (s.bullpup ? 0.6 : 0.35);
-    const h = s.height + 0.03;
-    if (stockLen) box(0.05, s.stock === 'full' ? h : 0.03, stockLen, dark, s.stock === 'full' ? -0.01 : 0.02, z0 - stockLen / 2);
-    box(0.07, h, s.body, gun, 0, z0 + s.body / 2);
-    box(0.045, 0.13, 0.06, dark, -h / 2 - 0.05, z0 + s.body * (s.bullpup ? 0.6 : 0.3)); // empunhadura
-    const magZ = z0 + s.body * (s.bullpup ? 0.18 : 0.55);
-    if (s.mag === 'straight' || s.mag === 'curved') box(0.04, 0.16, 0.05, dark, -h / 2 - 0.07, magZ);
-    if (s.mag === 'box') box(0.06, 0.08, e.cls === 'mg' ? 0.12 : 0.07, dark, -h / 2 - 0.04, magZ);
-    if (s.mag === 'tube') box(0.035, 0.035, s.barrel * 0.8, dark, -h / 2 + 0.005, z0 + s.body + s.barrel * 0.4);
-    if (s.scope) box(0.05, 0.05, Math.max(0.14, s.body * 0.45), dark, h / 2 + 0.04, z0 + s.body * 0.45);
-    const zEnd = z0 + s.body;
-    // pontos onde as mãos seguram (a IK leva as mãos até eles)
-    const gripZ = z0 + s.body * (s.bullpup ? 0.6 : 0.3);
-    this.anchors.grip.position.set(-0.03, -h / 2 - 0.06, gripZ);
-    this.anchors.guard.position.set(0.03, -h / 2 - 0.03, Math.min(zEnd + s.barrel * 0.3, gripZ + 0.32));
-    this.anchors.mag.position.set(0.03, -h / 2 - 0.1, magZ);
-    this.gunHolder.add(this.anchors.grip, this.anchors.guard, this.anchors.mag);
+    const m = (this.gunModel = buildGun(e.id));
+    m.group.scale.setScalar(1); // no jogo a arma é encolhida para caber na tela; aqui fica no tamanho real
+    // o modelo aponta para -z; aqui o cano aponta para +z
+    const wrap = new THREE.Group();
+    wrap.rotation.y = Math.PI;
+    wrap.add(m.group);
+    wrap.updateMatrixWorld(true);
+    // a empunhadura do modelo vai para onde a mão do gatilho fica (perto da origem)
+    const grip = m.anchors.grip.getWorldPosition(new THREE.Vector3());
+    wrap.position.set(0, -0.1, 0).sub(grip);
+    wrap.updateMatrixWorld(true);
+    // pontos onde as mãos seguram (a IK leva as mãos até eles), no espaço do suporte da arma
+    const place = (dst: THREE.Object3D, src: THREE.Object3D, dx: number) => dst.position.copy(src.getWorldPosition(new THREE.Vector3())).add(new THREE.Vector3(dx, 0, 0));
+    place(this.anchors.grip, m.anchors.grip, -0.03);
+    place(this.anchors.guard, m.anchors.guard, 0.03);
+    place(this.anchors.mag, m.anchors.mag, 0.03);
+    this.gunHolder.add(wrap, this.anchors.grip, this.anchors.guard, this.anchors.mag);
     this.choreo.play('inspect'); // trocou de arma: confere a nova
-    if (s.barrel > 0) {
-      const cyl = new THREE.CylinderGeometry(0.015, 0.015, s.barrel, 8);
-      this.gunGeos.push(cyl);
-      this.part(this.gunHolder, cyl, gun, 0, 0.01, zEnd + s.barrel / 2).rotation.x = Math.PI / 2;
-    }
-    if (s.suppressor) {
-      const cyl = new THREE.CylinderGeometry(0.028, 0.028, 0.1, 10);
-      this.gunGeos.push(cyl);
-      this.part(this.gunHolder, cyl, dark, 0, 0.01, zEnd + s.barrel + 0.05).rotation.x = Math.PI / 2;
-    }
   }
 
   /** Empurra o personagem para o lado, em fração da largura (o lobby usa 0.13 com o Armazém aberto). Só anima com o 3D ativo. */
@@ -382,7 +362,7 @@ export class CharacterPreview {
     this.resizeObs.disconnect();
     this.timer.disconnect();
     for (const d of this.disposables) d.dispose();
-    for (const g of this.gunGeos) g.dispose();
+    this.gunModel?.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

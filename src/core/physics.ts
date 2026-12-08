@@ -98,7 +98,7 @@ export class PlayerBody {
     const i = this.input;
     this.resize(i.crouch ? PLAYER.crouch : PLAYER.stand, dt);
     const crouched = this.height < PLAYER.stand - 0.05;
-    const speed = crouched ? PLAYER.crouchSpeed : i.sprint && i.forward > 0 ? PLAYER.run : PLAYER.walk;
+    const speed = (crouched ? PLAYER.crouchSpeed : i.sprint && i.forward > 0 ? PLAYER.run : PLAYER.walk) * (i.speedMult ?? 1);
 
     const wish = new THREE.Vector3(i.right, 0, -i.forward);
     if (wish.lengthSq() > 1) wish.normalize();

@@ -60,7 +60,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   W('pistol-f7', 'Pistola F-7', 'secondary', 'pistol', 'Munição pequena e rápida, pente de 20.', [22, 450, 20, 1.6, 0.25, 1]),
   W('pistol-d50', 'Pistola D-50', 'secondary', 'pistol', 'Pistola pesada: tiro na cabeça derruba.', [48, 220, 7, 1.9, 0.85, 0.95]),
   // --- Granadas
-  W('gren-frag', 'Granada de fragmentação', 'grenade', 'grenade', 'Explode depois de 3 s: muito dano em volta.', [140, 0, 1, 0, 0, 1]),
+  W('gren-frag', 'Granada de fragmentação', 'grenade', 'grenade', 'Explode 2,5 s depois de lançada: muito dano em volta.', [140, 0, 1, 0, 0, 1]),
   W('gren-flash', 'Granada de luz', 'grenade', 'grenade', 'Cega e ensurdece quem estiver olhando.', [0, 0, 1, 0, 0, 1]),
   W('gren-smoke', 'Granada de fumaça', 'grenade', 'grenade', 'Nuvem densa que bloqueia a visão por 15 s.', [0, 0, 1, 0, 0, 1]),
 ];
