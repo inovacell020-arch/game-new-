@@ -83,6 +83,7 @@ export class Lobby {
     showPendingRankUp(root);
     this.checkBlock(); // castigo por abandono: começa a contagem se houver
     addEventListener('storage', this.onStorage);
+    addEventListener('resize', this.onResize);
   }
 
   // ---------- atalhos de estado
@@ -119,6 +120,17 @@ export class Lobby {
     }
   }
 
+  /** Painel lateral aberto: o personagem vai para o espaço vazio à direita dele, inteiro e sem escurecer. */
+  private fitSide(panel: HTMLElement): void {
+    if (!panel.isConnected) return;
+    const W = this.el.layer.clientWidth || innerWidth;
+    const right = panel.getBoundingClientRect().right - this.el.layer.getBoundingClientRect().left;
+    this.el.layer.style.setProperty('--panel-end', `${Math.round(right)}px`);
+    // tela estreita (painel quase inteiro): deixa o personagem atrás, no centro
+    const free = W - right;
+    this.preview?.setShift(free > W * 0.22 ? (right + free / 2) / W - 0.5 : 0);
+  }
+
   private blockText(): string { return `Castigo por abandono: pode jogar de novo em ${formatCountdown(this.block.msLeft)}`; }
 
   /** Barra entrada em partida/sala durante o castigo (também protege atalhos, não só os botões). */
@@ -128,6 +140,11 @@ export class Lobby {
     toast(this.blockText(), 'warn');
     return true;
   }
+
+  private onResize = (): void => {
+    const panel = this.el.layer.firstElementChild;
+    if (this.el.layer.classList.contains('side-layer') && panel instanceof HTMLElement) this.fitSide(panel);
+  };
 
   private onKey = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape') return;
@@ -251,7 +268,8 @@ export class Lobby {
     for (const el of [this.el.top, this.el.left, this.el.right, this.el.stage, this.el.charBar]) el.inert = !!content;
     // painel grande cobre o personagem: para de desenhar o 3D
     this.preview?.setActive(!content || side);
-    this.preview?.setShift(side ? 0.13 : 0);
+    this.preview?.setShift(0);
+    if (side && content) requestAnimationFrame(() => this.fitSide(content));
     if (!content) return;
     // re-renderizou com o foco dentro: volta para o mesmo controle (marcado com data-focus);
     // painel novo ou controle sumiu: campo com autofocus, senão o primeiro botão
@@ -876,6 +894,7 @@ export class Lobby {
     clearInterval(this.blockTimer);
     removeEventListener('keydown', this.onKey);
     removeEventListener('storage', this.onStorage);
+    removeEventListener('resize', this.onResize);
     this.preview?.dispose();
     this.music.dispose();
   }

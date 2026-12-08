@@ -219,7 +219,7 @@ input[type=checkbox], input[type=range] { accent-color: var(--accent); }
 .loadout-mini .swap { top: 6px; right: 6px; }
 
 /* painel ao lado do personagem: fundo mais leve e painel à esquerda */
-.layer.side-layer { place-items: center start; padding-left: 24px; background: linear-gradient(90deg, rgba(5,6,7,.8) 0 55%, transparent 80%); backdrop-filter: none; }
+.layer.side-layer { place-items: center start; padding-left: 24px; background: linear-gradient(90deg, rgba(5,6,7,.8) 0 calc(var(--panel-end, 55%) - 40px), transparent calc(var(--panel-end, 55%) + 60px)); backdrop-filter: none; }
 .layer.side-layer .panel.wide { width: min(780px, 62vw); }
 
 .ls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
@@ -259,7 +259,7 @@ input[type=checkbox], input[type=range] { accent-color: var(--accent); }
 }
 .layer.side-layer .tabs button { padding: 8px 10px; font-size: 14px; }
 /* painel lateral aberto: some o lado direito para o personagem aparecer inteiro */
-.lobby:has(.layer.side-layer:not([hidden])) .side.right { opacity: 0; pointer-events: none; }
+.lobby:has(.layer.side-layer:not([hidden])) :is(.side.right, .char-bar) { opacity: 0; pointer-events: none; }
 .side.right { transition: opacity .2s; }
 
 /* ---- patentes */
