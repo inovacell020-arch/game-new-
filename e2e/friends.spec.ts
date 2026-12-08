@@ -18,6 +18,7 @@ test('amigos: buscar pelo ID, enviar pedido, outra conta aceita', async ({ page 
   const tA = randomBytes(32).toString('hex'), tB = randomBytes(32).toString('hex');
   const a = stored('Tester', '11112222', tA), b = stored('Parceiro', '33334444', tB);
   await page.addInitScript((s) => {
+    sessionStorage.setItem('sfbr-abertura-v1', '1');
     if (localStorage.getItem('sfbr-contas-v1')) return;
     localStorage.setItem('sfbr-contas-v1', s.accounts);
     localStorage.setItem('sfbr-sessao-v1', JSON.stringify({ id: s.id, token: s.token }));
