@@ -34,6 +34,12 @@ class OneBot {
   private flash: THREE.Sprite;
   private flashLife = 0;
   private phase = 0;
+  // valores suavizados: o boneco nunca pula de uma pose para outra
+  private sCrouch = 0;
+  private sPitch = 0;
+  private sGait = 0;
+  private sLean = 0;
+  private sYaw: number | null = null;
   private blob: THREE.Mesh;
 
   constructor(m: ReturnType<typeof mats>, flashMap: THREE.Texture, blobMat: THREE.Material) {
@@ -83,26 +89,43 @@ class OneBot {
     this.root.visible = b.alive || b.deadFor < 7;
     if (!this.root.visible) return;
     this.root.position.copy(feet);
-    this.root.rotation.y = b.yaw;
+    // o corpo segue o giro da IA com um leve atraso (sem tremidas)
+    if (this.sYaw === null || !b.alive) this.sYaw = b.yaw;
+    this.sYaw += Math.atan2(Math.sin(b.yaw - this.sYaw), Math.cos(b.yaw - this.sYaw)) * (1 - Math.exp(-dt * 12));
+    this.root.rotation.y = this.sYaw;
     if (!b.alive) {
       // cai para trás (de lado se o tiro foi na perna), depois afunda
       const k = Math.min(1, b.deadFor / 0.5), ease = k * k;
       this.body.rotation.set(ease * (b.lastZone === 'leg' ? 0.3 : 1.45), 0, ease * (b.lastZone === 'leg' ? 1.3 : 0.15));
       this.body.position.set(0, -Math.max(0, b.deadFor - 4) * 0.25, ease * 0.25);
-      this.upper.rotation.x = 0;
+      this.upper.rotation.set(0, 0, 0);
       this.flash.visible = false;
+      this.sCrouch = 0; this.sGait = 0; this.sLean = 0;
       return;
     }
-    this.body.rotation.set(0, 0, 0); this.body.position.set(0, 0, 0);
-    // agachado: encolhe as pernas e baixa o tronco
+    const ease = (rate: number) => 1 - Math.exp(-dt * rate);
+    // agachado: encolhe as pernas e baixa o tronco (transição de ~0,2 s)
     const crouch = 1 - (b.body.height - PLAYER.crouch) / (PLAYER.stand - PLAYER.crouch);
-    this.body.position.y = -crouch * 0.55;
-    this.legL.rotation.x = crouch * 0.9; this.legR.rotation.x = crouch * 0.9;
+    this.sCrouch += (crouch - this.sCrouch) * ease(10);
+    // passada: amplitude acompanha a velocidade aos poucos; ritmo mais calmo
     const speed = b.body.speed;
-    this.phase += dt * speed * 2.3;
-    const swing = Math.sin(this.phase) * Math.min(1, speed / 4) * 0.7;
-    this.legL.rotation.x += swing; this.legR.rotation.x -= swing;
-    this.upper.rotation.x = THREE.MathUtils.clamp(b.pitch, -0.6, 0.6);
+    this.sGait += (Math.min(1, speed / 4.5) - this.sGait) * ease(6);
+    this.phase += dt * (3.2 + speed * 1.15);
+    const swing = Math.sin(this.phase) * this.sGait * 0.5;
+    // inclina para o lado em que está andando (peso do corpo), devagar
+    const v = b.body.velocity, c = Math.cos(this.sYaw), sn = Math.sin(this.sYaw);
+    const side = THREE.MathUtils.clamp((v.x * c - v.z * sn) / 4.6, -1, 1);
+    this.sLean += (side - this.sLean) * ease(5);
+    // respiração parado + balanço da passada, tronco firme mirando
+    const t = performance.now() / 1000;
+    const breathe = Math.sin(t * 1.7 + this.phase * 0.01) * 0.012 * (1 - this.sGait);
+    const bob = Math.abs(Math.cos(this.phase)) * 0.035 * this.sGait;
+    this.body.rotation.set(0.06 * this.sGait, 0, -this.sLean * 0.12);
+    this.body.position.set(0, -this.sCrouch * 0.55 + bob + breathe, 0);
+    this.legL.rotation.x = this.sCrouch * 0.9 + swing; this.legR.rotation.x = this.sCrouch * 0.9 - swing;
+    this.sPitch += (THREE.MathUtils.clamp(b.pitch, -0.6, 0.6) - this.sPitch) * ease(8);
+    // o tronco contrabalança a passada (gira um pouco contra as pernas)
+    this.upper.rotation.set(this.sPitch - 0.06 * this.sGait, -swing * 0.25, this.sLean * 0.08);
     if (b.firedThisFrame) { this.flashLife = 0.05; this.flash.material.rotation = Math.random() * Math.PI; }
     this.flashLife -= dt;
     this.flash.visible = this.flashLife > 0;

@@ -32,6 +32,68 @@ const MAP_HALF = 41;
 const SKY_GAIN = 0.12;
 
 /** desfoque em disco (12 amostras) para o mundo durante a recarga */
+/** valores da cor de filme do mapa (ver setGrade) */
+export interface Grade { saturate: number; contrast: number; brightness: number; tint: string; tintOpacity: number; vignette: number }
+
+const TONE_STUB = 'vec3 CustomToneMapping( vec3 color ) { return color; }';
+const TONE_ORIGINAL = THREE.ShaderChunk.tonemapping_pars_fragment;
+const f = (n: number) => n.toFixed(4);
+
+/**
+ * Cor de filme dentro do próprio "tone mapping" de cada material: ACES e depois
+ * saturação, contraste, brilho e a tinta "soft-light" (em sRGB, como o CSS fazia).
+ * Custo quase zero: são poucas contas no fim de cada pixel, sem passada extra.
+ * Antes era filtro de CSS + camadas com mistura por cima do canvas (~60% do quadro).
+ */
+function gradeChunk(g: Grade) {
+  const t = new THREE.Color(g.tint); // em sRGB (como no CSS)
+  t.convertLinearToSRGB();
+  return TONE_ORIGINAL.replace(TONE_STUB, /* glsl */ `
+vec3 CustomToneMapping( vec3 color ) {
+  vec3 c = pow( max( ACESFilmicToneMapping( color ), 0.0 ), vec3( 1.0 / 2.2 ) ) * ${f(g.brightness)};
+  float l = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
+  c = mix( vec3( l ), c, ${f(g.saturate)} );
+  c = clamp( ( c - 0.5 ) * ${f(g.contrast)} + 0.5, 0.0, 1.0 );
+  vec3 b = vec3( ${f(t.r)}, ${f(t.g)}, ${f(t.b)} );
+  vec3 soft = mix( 2.0 * c * b + c * c * ( 1.0 - 2.0 * b ), sqrt( c ) * ( 2.0 * b - 1.0 ) + 2.0 * c * ( 1.0 - b ), step( 0.5, b ) );
+  return pow( mix( c, soft, ${f(g.tintOpacity)} ), vec3( 2.2 ) );
+}`);
+}
+
+/**
+ * Vinheta: um anel só nas bordas da tela (o meio fica sem nada para desenhar),
+ * com a escuridão interpolada pelos vértices. Sem granulado: era uma passada na
+ * tela inteira que custava mais que o resto do visual de cinema.
+ */
+function vignetteRing(segments = 48) {
+  const pos: number[] = [], alpha: number[] = [], idx: number[] = [];
+  // raios na medida "distância ao centro / distância ao canto": de 0,7 (sem efeito) até o canto.
+  // Começa longe do meio: o anel cobre só ~1/3 da tela (cada pixel desenhado custa).
+  const rings = [0.7, 0.85, 1.0, 1.42];
+  const dark = (r: number) => Math.min(1, Math.max(0, (r - 0.7) / 0.45)) ** 1.2;
+  for (const r of rings) for (let i = 0; i < segments; i++) {
+    const a = (i / segments) * Math.PI * 2;
+    // tela em NDC vai de -1 a 1: o canto fica a raiz de 2
+    pos.push(Math.cos(a) * r * Math.SQRT2, Math.sin(a) * r * Math.SQRT2, 0);
+    alpha.push(dark(r));
+  }
+  for (let k = 0; k < rings.length - 1; k++) for (let i = 0; i < segments; i++) {
+    const a = k * segments + i, b2 = k * segments + ((i + 1) % segments), c = a + segments, d = b2 + segments;
+    idx.push(a, c, b2, b2, c, d);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('alpha', new THREE.Float32BufferAttribute(alpha, 1));
+  g.setIndex(idx);
+  return g;
+}
+
+const OverlayShader = {
+  uniforms: { uVig: { value: 0 } },
+  vertexShader: /* glsl */ `attribute float alpha; varying float vA; void main() { vA = alpha; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+  fragmentShader: /* glsl */ `uniform float uVig; varying float vA; void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, vA * uVig); }`,
+};
+
 const BlurShader = {
   uniforms: { tDiffuse: { value: null }, uRadius: { value: new THREE.Vector2() } },
   vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
@@ -83,6 +145,9 @@ export class Graphics {
   private blur: ShaderPass;
   /** 0..1: desfoque do mundo na recarga (a arma continua nítida, é desenhada depois) */
   reloadBlur = 0;
+  /** vinheta: vai na cena da arma, desenhada por último (uma chamada de render a mais custava caro) */
+  private overlay: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private gradeChunkSet = false;
   /** neblina exponencial: o fundo fica "lavado" na cor do mapa (ver setLook) */
   private fog = new THREE.FogExp2(0x5d6f78, 0.011);
   private size = { width: 1, height: 1, dpr: 1 };
@@ -132,12 +197,35 @@ export class Graphics {
     const viewPass = new RenderPass(this.viewScene, this.viewCamera);
     viewPass.clear = false; viewPass.clearDepth = true;
     this.composer.addPass(viewPass);
+    this.overlay = new THREE.Mesh(vignetteRing(), new THREE.ShaderMaterial({ ...OverlayShader, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
+    this.overlay.frustumCulled = false; this.overlay.visible = false; this.overlay.renderOrder = 1000;
+    this.viewScene.add(this.overlay);
     // limiar alto: só as luzes (lâmpadas, clarão do tiro) brilham, não o céu
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.22, 0.25, 4.0);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
     this.smaa = new SMAAPass();
     this.composer.addPass(this.smaa);
+  }
+
+  /**
+   * Liga (com os valores do mapa) ou desliga a cor de filme. O texto do shader é
+   * fixado na 1ª vez: o cache de shaders do three não percebe troca de texto,
+   * então um mapa por página (trocar de mapa recarrega a página).
+   */
+  setGrade(g: Grade | null) {
+    if (g && !this.gradeChunkSet) { THREE.ShaderChunk.tonemapping_pars_fragment = gradeChunk(g); this.gradeChunkSet = true; }
+    const tm = g ? THREE.CustomToneMapping : THREE.ACESFilmicToneMapping;
+    if (this.renderer.toneMapping !== tm) {
+      this.renderer.toneMapping = tm;
+      // troca de tone mapping: os materiais precisam recompilar
+      for (const sc of [this.scene, this.viewScene]) sc.traverse((o) => {
+        const m = (o as THREE.Mesh).material; if (!m) return;
+        for (const mm of Array.isArray(m) ? m : [m]) mm.needsUpdate = true;
+      });
+    }
+    this.overlay.visible = !!g;
+    this.overlay.material.uniforms.uVig.value = g ? Math.min(1, g.vignette * 2) : 0;
   }
 
   private get usePost() { return this.settings.ao || this.settings.bloom || this.reloadBlur > 0.01; }

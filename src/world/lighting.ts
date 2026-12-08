@@ -6,7 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // superfícies aditivas, então custam quase nada (2 desenhos para todos os postes).
 
 export interface MapLook {
-  /** cor de filme aplicada por cima da imagem (CSS) */
+  /** cor de filme da imagem final (GradeShader em graphics.ts) */
   saturate: number;
   contrast: number;
   brightness: number;

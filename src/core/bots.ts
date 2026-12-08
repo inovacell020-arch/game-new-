@@ -26,7 +26,10 @@ export const BOT = {
   /** metade do campo de visão (rad) */
   halfFov: THREE.MathUtils.degToRad(70),
   reaction: 0.45,
-  turnRate: 5,
+  /** giro máximo (rad/s): mais baixo = vira com mais calma */
+  turnRate: 3.4,
+  /** quanto tempo o comando de andar leva para mudar (s): sem trocas bruscas de direção */
+  inputLag: 0.28,
   burstMin: 3,
   burstMax: 6,
   burstGap: 0.12,
@@ -126,6 +129,9 @@ export class Bot {
   /** segundos cego por granada de luz (não vê nem atira) */
   blindFor = 0;
   private strafe = 1;
+  /** comando de andar suavizado (frente/lado) */
+  private smoothF = 0;
+  private smoothR = 0;
   private strafeT = 0;
   private stuckT = 0;
   private stuckFrom = new THREE.Vector3();
@@ -202,7 +208,7 @@ export class Bot {
     this.state = 'hunt'; this.seen = 0; this.visible = false; this.goal = null; this.via = null;
     this.burst = 0; this.fireT = 0.6; this.blindFor = 0; this.ammo = BOT.mag; this.reloading = 0; this.crouching = false;
     this.huntT = 0; this.sinceSeen = Infinity; this.sinceHit = Infinity;
-    this.stuckFrom.copy(p); this.stuckT = 0;
+    this.stuckFrom.copy(p); this.stuckT = 0; this.smoothF = 0; this.smoothR = 0;
   }
 
   // ---------- Decisões
@@ -247,7 +253,7 @@ export class Bot {
     const from = at(this.body.feet, 1.0);
     this.viaT -= dt;
     if (this.viaT <= 0) {
-      this.viaT = 0.8;
+      this.viaT = 1.2;
       this.via = null;
       if (!this.world.los(from, at(goal, 1.0))) {
         let best: THREE.Vector3 | null = null, bestScore = Infinity;
@@ -352,8 +358,8 @@ export class Bot {
       if (dist > BOT.idealMax) move = this.steer(player.feet, dt);
       else if (dist < BOT.idealMin) move = this.body.feet.clone().sub(player.feet).setY(0);
       this.strafeT -= dt;
-      if (this.strafeT <= 0) { this.strafe = this.rng() < 0.5 ? -1 : 1; this.strafeT = 0.7 + this.rng() * 1.3; }
-      right = this.strafe;
+      if (this.strafeT <= 0) { this.strafe = this.rng() < 0.5 ? -1 : 1; this.strafeT = 1.6 + this.rng() * 1.8; }
+      right = this.strafe * 0.65; // passo lateral de quem mira, não corrida
     } else if (this.state === 'cover' && this.goal) {
       const d = this.goal.clone().sub(this.body.feet).setY(0);
       if (d.length() > 0.8) { move = this.steer(this.goal, dt); sprint = true; wantYaw = yawTo(move); }
@@ -361,7 +367,7 @@ export class Bot {
         wantYaw = yawTo(toPlayer);
         // espia: levanta um pouco para atirar e volta a se abaixar
         this.peekT -= dt;
-        if (this.peekT < -1.6) this.peekT = 1.2 + this.rng();
+        if (this.peekT < -2.2) this.peekT = 1.6 + this.rng();
         this.crouching = this.peekT > 0 || this.reloading > 0 || this.coverT > 0;
       }
     } else if ((this.state === 'flank' || this.state === 'hunt') && this.goal) {
@@ -380,11 +386,18 @@ export class Bot {
       if (this.state === 'combat') { forward *= 0.8; }
     }
     const diff = angleDiff(wantYaw, this.yaw);
-    this.yaw += THREE.MathUtils.clamp(diff, -BOT.turnRate * dt, BOT.turnRate * dt);
+    // vira acelerando e freando (ease), com limite de velocidade
+    const turn = diff * Math.min(1, dt * 7);
+    this.yaw += THREE.MathUtils.clamp(turn, -BOT.turnRate * dt, BOT.turnRate * dt);
     this.pitch = this.visible ? Math.atan2(toPlayer.y, Math.hypot(toPlayer.x, toPlayer.z)) : 0;
     if (this.state !== 'combat' && this.state !== 'cover' && Math.abs(diff) > 0.8) { forward *= 0.3; right *= 0.3; }
-    const len = Math.hypot(forward, right);
+    let len = Math.hypot(forward, right);
     if (len > 1) { forward /= len; right /= len; }
+    // o comando muda aos poucos: troca de lado e arrancadas ficam naturais
+    const k = 1 - Math.exp(-dt / BOT.inputLag);
+    this.smoothF += (forward - this.smoothF) * k; this.smoothR += (right - this.smoothR) * k;
+    forward = this.smoothF; right = this.smoothR;
+    len = Math.hypot(forward, right);
     this.wantMove = len > 0.05;
     this.body.setInput({ forward, right, jump: false, crouch: this.crouching, sprint: sprint && forward > 0.5, yaw: this.yaw });
     this.acc += Math.min(dt, 0.1);
