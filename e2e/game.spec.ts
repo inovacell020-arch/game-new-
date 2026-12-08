@@ -186,7 +186,9 @@ test('bots: acertar um bot de perto elimina e ele volta 30 s depois', async ({ p
 
 test('trocar qualidade não quebra nem vaza memória', async ({ page }) => {
   const errors = await start(page);
-  await page.keyboard.press('Escape');
+  // pausa (no navegador de teste o Esc não solta o mouse) e abre Configurações
+  await page.evaluate('document.exitPointerLock()');
+  await page.getByRole('button', { name: /Configurações/ }).click();
   const cycle = async () => {
     for (const preset of ['Baixo', 'Ultra', 'Médio', 'Alto', 'Ultra']) {
       await page.locator('#gui select').first().selectOption(preset);
@@ -213,5 +215,26 @@ test('casinha no topo: some na partida, aparece no Esc e volta ao lobby dando o 
   await expect(page).toHaveURL(/lobby\.html/);
   const xp = await page.evaluate(`JSON.parse(localStorage.getItem('sfbr-progresso-v1') || '{}').xp`);
   expect(xp).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
+});
+
+test('menu: Jogar, Controles, Configurações e Escolher time', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto('/?bots=0');
+  await expect(page.locator('#play')).toBeEnabled({ timeout: 60_000 });
+  const names = await page.locator('.menu-list button').allInnerTexts();
+  expect(names.map((n) => n.replace(/^\d\s*/, '').trim().split('\n')[0])).toEqual(['Jogar', 'Controles', 'Configurações', 'Escolher time']);
+  await expect(page.locator('#gui')).toBeHidden();
+  await page.getByRole('button', { name: /Controles/ }).click();
+  await expect(page.locator('#panel-controls')).toBeVisible();
+  await page.getByRole('button', { name: /Configurações/ }).click();
+  await expect(page.locator('#panel-controls')).toBeHidden();
+  await expect(page.locator('#gui')).toBeVisible();
+  await page.getByRole('button', { name: /Escolher time/ }).click();
+  await page.getByRole('radio', { name: /Serpentes/ }).click();
+  await expect(page.locator('#team-now')).toHaveText('Serpentes');
+  await page.reload();
+  await expect(page.locator('#team-now')).toHaveText('Serpentes', { timeout: 60_000 });
   expect(errors).toEqual([]);
 });
