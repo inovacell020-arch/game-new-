@@ -24,7 +24,7 @@ import { loadProfile, PROFILE_KEY } from './lobby/profile';
 import { isOnlineMode } from './net/protocol';
 import type { HitZone } from './core/bots';
 import { TEAMS, loadTeam, rivalOf, saveTeam, teamById, type TeamId } from './core/team';
-import { accounts } from './account/accounts';
+import { accountsApi } from './account/remote';
 import { OWNER_KEY } from './account/profileData';
 import { applyPreset, CUSTOM, loadSettings, matchPreset, PRESETS, RANGES, SHADOW_RES, type PresetName, type Settings } from './core/settings';
 
@@ -36,7 +36,7 @@ const $ = (id: string) => document.getElementById(id)!;
 let accountId: string | null = null;
 const ownsData = () => { try { return accountId !== null && localStorage.getItem(OWNER_KEY) === accountId; } catch { return false; } };
 const backToLobby = () => location.replace(($('home') as HTMLAnchorElement).href);
-void accounts().current().then((a) => {
+void accountsApi().then((api) => api.current()).then((a) => {
   accountId = a?.id ?? null;
   if (!ownsData()) backToLobby(); // sem login, ou dados de outra conta: o lobby resolve
 }, backToLobby);

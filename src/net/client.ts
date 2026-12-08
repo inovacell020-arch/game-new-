@@ -2,6 +2,7 @@
 // Só funciona quando a página veio do próprio servidor (npm run online):
 // no link de teste estático não há servidor e o lobby segue com salas de exemplo.
 
+import { serverToken } from '../account/token';
 import { PROTOCOL, WS_PATH, type ClientMsg, type ServerMsg } from './protocol';
 
 const TOKEN_KEY = 'sfbr-net-sessao';
@@ -45,7 +46,8 @@ export class NetClient {
       const ws = new WebSocket(url);
       this.ws = ws;
       let welcomed = false;
-      ws.onopen = () => this.send({ t: 'hello', v: PROTOCOL, token: readToken(), ...this.hello });
+      // account: token da conta no servidor (thread de contas), para o servidor saber quem é
+      ws.onopen = () => this.send({ t: 'hello', v: PROTOCOL, token: readToken(), account: serverToken(), ...this.hello });
       ws.onmessage = (e) => {
         let m: ServerMsg;
         try { m = JSON.parse(String(e.data)); } catch { return; }

@@ -16,6 +16,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { parseClientMsg, PROTOCOL, SNAP_RATE, WS_PATH, type ServerMsg } from '../src/net/protocol';
 import { GameServer } from './gameServer';
 import { loadMap } from './maps';
+import { AccountsDb, accountRoutes } from './accounts';
 
 const PORT = Number(process.env.PORTA ?? process.env.PORT ?? 8080);
 const ROOT = resolve(process.env.SFBR_DIST ?? 'dist');
@@ -39,6 +40,11 @@ if (Number(process.env.SFBR_MINUTOS) > 0) game.matchMinutes = Math.min(60, Numbe
 /** rotas extras /api/* (a thread de contas pluga cadastro/login/amigos aqui) */
 export type ApiRoute = (req: IncomingMessage, res: ServerResponse) => boolean | Promise<boolean>;
 export const apiRoutes: ApiRoute[] = [];
+
+// Contas e amigos (server-data/contas.json; SFBR_DADOS muda a pasta). O WebSocket usa a mesma conta.
+const accountsDb = new AccountsDb(resolve(process.env.SFBR_DADOS ?? 'server-data', 'contas.json'));
+game.accountCheck = (token) => { const r = accountsDb.verify(token); return r ? { id: r.id, nick: r.nick } : null; };
+apiRoutes.push(accountRoutes(accountsDb, (id) => game.presenceOf(id)));
 
 function api(res: ServerResponse, path: string): boolean {
   if (path === '/api/info') {

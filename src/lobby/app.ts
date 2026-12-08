@@ -35,7 +35,7 @@ function write(key: string, v: string): void { try { localStorage.setItem(key, v
 /** Conta que entrou no lobby (tela de login em src/account). */
 export interface LobbySession {
   account: Account;
-  rename(nick: string): Result;
+  rename(nick: string): Promise<Result>;
   logout(): Promise<void>;
 }
 
@@ -1038,11 +1038,11 @@ export class Lobby {
     const s = this.settings;
     const changed = () => { s.preset = matchPreset(s); this.saveSettings(); };
     const name = h('input', { value: this.profile.name, maxlength: NAME_MAX, 'aria-label': 'Apelido', disabled: this.roomId !== null });
-    name.addEventListener('change', () => {
+    name.addEventListener('change', async () => {
       const n = cleanName(name.value);
       if (!n) { toast('Apelido precisa ter de 3 a 16 letras ou números.', 'warn'); name.value = this.profile.name; return; }
       if (n === this.profile.name) { name.value = n; return; }
-      const r = this.session.rename(n); // o apelido é da conta: não pode repetir o de outra
+      const r = await this.session.rename(n); // o apelido é da conta: não pode repetir o de outra
       if (!r.ok) { toast(r.message, 'warn'); name.value = this.profile.name; return; }
       this.profile.name = r.account.nick; name.value = r.account.nick; this.saveProfile(); this.renderTop();
     });

@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest';
+import { createServer, type Server } from 'node:http';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { AccountsDb, accountRoutes } from '../server/accounts';
+
+async function boot(presence: (id: string) => 'offline' | 'lobby' | 'room' | 'match' = () => 'offline') {
+  const file = join(mkdtempSync(join(tmpdir(), 'sfbr-')), 'contas.json');
+  const db = new AccountsDb(file, Date.now, 1000);
+  const route = accountRoutes(db, presence);
+  const server: Server = createServer(async (req, res) => { if (!(await route(req, res))) res.writeHead(404).end(); });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  const port = (server.address() as { port: number }).port;
+  const call = async (method: string, path: string, body?: unknown, token?: string) => {
+    const r = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: r.status, data: await r.json() as any };
+  };
+  const reg = (email: string, nick: string) => call('POST', '/api/auth/register', { email, nick, password: 'segredo1', confirm: 'segredo1', remember: true });
+  return { db, file, call, reg, close: () => new Promise((ok) => server.close(ok)) };
+}
+
+describe('contas no servidor', () => {
+  it('cadastro, me, login por apelido, senha nunca no arquivo, logout invalida o token', async () => {
+    const s = await boot();
+    const r = await s.reg('biel@x.com', 'Biel');
+    expect(r.data).toMatchObject({ ok: true, account: { nick: 'Biel', email: 'biel@x.com' } });
+    expect(r.data.account.tag).toMatch(/^[1-9]\d{7}$/);
+    const token = r.data.token as string;
+    expect((await s.call('GET', '/api/auth/me', undefined, token)).data.account.nick).toBe('Biel');
+    expect(readFileSync(s.file, 'utf8')).not.toContain('segredo1');
+    expect(readFileSync(s.file, 'utf8')).not.toContain(token);
+    expect((await s.call('POST', '/api/auth/login', { login: 'biel', password: 'errada1' })).data).toMatchObject({ ok: false, field: 'login' });
+    const l = await s.call('POST', '/api/auth/login', { login: 'BIEL', password: 'segredo1', remember: false });
+    expect(l.data.ok).toBe(true);
+    await s.call('POST', '/api/auth/logout', undefined, token);
+    expect((await s.call('GET', '/api/auth/me', undefined, token)).status).toBe(401);
+    expect((await s.call('GET', '/api/auth/me', undefined, l.data.token)).status).toBe(200);
+    expect((await s.reg('outro@x.com', 'biel')).data).toMatchObject({ ok: false, field: 'nick' });
+    expect(s.db.verify(l.data.token)?.nick).toBe('Biel');
+    await s.close();
+  });
+
+  it('dados sobrevivem a reiniciar o servidor', async () => {
+    const s = await boot();
+    const r = await s.reg('ana@x.com', 'Ana');
+    await s.close();
+    const again = new AccountsDb(s.file, Date.now, 1000);
+    expect(again.verify(r.data.token)?.nick).toBe('Ana');
+    expect(again.count).toBe(1);
+  });
+
+  it('amigos entre duas contas, com presença e nível', async () => {
+    const s = await boot((id) => (s2.db.verify(ana)?.id === id ? 'match' : 'offline'));
+    const s2 = s;
+    const biel = (await s.reg('b@x.com', 'Biel')).data;
+    const anaR = (await s.reg('a@x.com', 'Ana')).data;
+    const ana = anaR.token as string;
+    await s.call('POST', '/api/auth/level', { level: 12 }, ana);
+    const found = await s.call('GET', '/api/friends/search?q=an', undefined, biel.token);
+    expect(found.data.results).toEqual([{ id: anaR.account.tag, nick: 'Ana', level: 12, online: true, where: 'match' }]);
+    expect((await s.call('POST', '/api/friends/request', { id: `#${anaR.account.tag}` }, biel.token)).data).toEqual({ ok: true });
+    expect((await s.call('GET', '/api/friends/pending', undefined, ana)).data.incoming[0].nick).toBe('Biel');
+    await s.call('POST', '/api/friends/accept', { id: biel.account.tag }, ana);
+    expect((await s.call('GET', '/api/friends', undefined, biel.token)).data.friends.map((f: any) => f.nick)).toEqual(['Ana']);
+    expect((await s.call('GET', '/api/friends', undefined)).status).toBe(401);
+    await s.close();
+  });
+
+  it('pedido grande demais ou JSON estragado é recusado; muitas tentativas de login travam', async () => {
+    const s = await boot();
+    expect((await s.call('POST', '/api/auth/login', 'x'.repeat(9000))).status).toBe(400);
+    let last = 0;
+    for (let i = 0; i < 21; i++) last = (await s.call('POST', '/api/auth/login', { login: 'x', password: 'y' })).status;
+    expect(last).toBe(429);
+    await s.close();
+  });
+});

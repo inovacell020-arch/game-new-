@@ -2,7 +2,8 @@
 import './lobby.css';
 import { Lobby, type LobbySession } from './app';
 import { h } from './dom';
-import { accounts } from '../account/accounts';
+import { accountsApi, RemoteAccounts } from '../account/remote';
+import { loadProgress, rankInfo } from '../progression';
 import { showAuth } from '../account/authScreen';
 import { playIntro } from '../account/intro';
 import { activateAccount, deactivateAccount, OWNER_KEY } from '../account/profileData';
@@ -29,7 +30,7 @@ async function start(): Promise<void> {
     notice('Navegador sem suporte', 'Este navegador é antigo demais para entrar na conta. Use o Google Chrome atualizado.');
     return;
   }
-  const store = accounts();
+  const store = await accountsApi();
   // abertura com o nome do jogo (enquanto isso já confere se o login está lembrado)
   const remembered = store.current().catch(() => null);
   await playIntro(root);
@@ -37,10 +38,12 @@ async function start(): Promise<void> {
   const account = (await remembered) ?? (await showAuth(root, store));
   const kv = storage();
   if (kv) activateAccount(kv, account);
+  // contas no servidor: os amigos veem o nível da patente (o progresso ainda fica neste navegador)
+  if (store instanceof RemoteAccounts) void store.reportLevel(rankInfo(loadProgress().xp).level);
   const session: LobbySession = {
     account,
-    rename: (nick) => {
-      const r = store.rename(account.id, nick);
+    rename: async (nick) => {
+      const r = await store.rename(account.id, nick);
       if (r.ok) session.account = r.account;
       return r;
     },
