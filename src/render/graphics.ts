@@ -8,6 +8,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import type { Settings } from '../core/settings';
+import type { MapSky } from '../world/level';
 import { DynamicResolution } from '../core/dynamicResolution';
 
 // Tudo que é "como a cena aparece": renderizador, céu, sol com sombra,
@@ -230,24 +231,59 @@ export class Graphics {
 
   private get usePost() { return this.settings.ao || this.settings.bloom || this.reloadBlur > 0.01; }
 
+  /** céu e sol próprios do mapa (null = sol das configurações) */
+  private mapSky: MapSky | null = null;
+  private stars: THREE.Points | null = null;
+
+  /** Usa o céu do mapa (hora do dia, sol/lua). Chamar antes de updateSun. */
+  setMapSky(sky: MapSky | null) {
+    this.mapSky = sky;
+    if (sky?.stars && !this.stars) {
+      // estrelas: pontos fixos numa esfera, desenhados só no cubemap do céu (custo zero por quadro)
+      const n = 1400, pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
+      let seed = 7;
+      const r = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+      for (let i = 0; i < n; i++) {
+        const y = 0.05 + r() * 0.95, a = r() * Math.PI * 2, k = Math.sqrt(1 - y * y);
+        pos.set([Math.cos(a) * k * 40, y * 40, Math.sin(a) * k * 40], i * 3);
+        const b = 0.12 + r() ** 4 * 1.1;
+        col.set([b * 0.9, b * 0.95, b], i * 3);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      this.stars = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.7, sizeAttenuation: false, vertexColors: true, depthWrite: false, depthTest: false, toneMapped: false }));
+      this.stars.renderOrder = 1;
+      this.skyScene.add(this.stars);
+    }
+    if (this.stars) this.stars.visible = !!sky?.stars;
+  }
+
   /** Atualiza céu, cor/direção do sol e neblina. regenEnv refaz a luz do céu (mais caro). */
   updateSun(regenEnv = true) {
-    const s = this.settings;
-    const sun = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - s.sunElevation), THREE.MathUtils.degToRad(s.sunAzimuth));
+    const s = this.settings, ms = this.mapSky;
+    const dir = (elev: number, az: number) => new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - elev), THREE.MathUtils.degToRad(az));
+    const sun = dir(ms ? ms.elevation : s.sunElevation, ms ? ms.azimuth : s.sunAzimuth);
     const u = this.sky.material.uniforms;
     // mie baixo: brilho em volta do sol menor (pedido: menos raios/ofuscamento)
-    u.turbidity.value = 3; u.rayleigh.value = 1.2; u.mieCoefficient.value = 0.0012; u.mieDirectionalG.value = 0.72;
-    u.cloudCoverage.value = 0.35; u.cloudDensity.value = 0.5;
+    u.turbidity.value = ms ? ms.turbidity : 3; u.rayleigh.value = ms ? ms.rayleigh : 1.2; u.mieCoefficient.value = 0.0012; u.mieDirectionalG.value = 0.72;
+    u.cloudCoverage.value = ms ? ms.clouds : 0.35; u.cloudDensity.value = 0.5;
+    u.skyGain.value = ms ? ms.gain : SKY_GAIN;
     u.sunPosition.value.copy(sun);
     this.cubeCam.update(this.renderer, this.skyScene); // fundo: 6 desenhos do céu, só agora
 
-    this.sun.position.copy(sun).multiplyScalar(100);
+    // luz direcional: o sol do céu ou, no mapa, a luz própria (lua à noite)
+    const light = ms ? dir(ms.light.elevation, ms.light.azimuth) : sun;
+    this.sun.position.copy(light).multiplyScalar(100);
     this.sun.target.position.set(0, 0, 0);
     this.sun.updateMatrixWorld(); this.sun.target.updateMatrixWorld();
     this.renderer.shadowMap.needsUpdate = true;
-    const day = THREE.MathUtils.clamp(s.sunElevation / 40, 0, 1);
-    this.sun.color.copy(new THREE.Color(0xff9150).lerp(new THREE.Color(0xfff4e6), day));
-    this.sun.intensity = 1.4 + day * 2.4;
+    if (ms) { this.sun.color.setHex(ms.light.color); this.sun.intensity = ms.light.intensity; }
+    else {
+      const day = THREE.MathUtils.clamp(s.sunElevation / 40, 0, 1);
+      this.sun.color.copy(new THREE.Color(0xff9150).lerp(new THREE.Color(0xfff4e6), day));
+      this.sun.intensity = 1.4 + day * 2.4;
+    }
     // luz da arma: mesma cor do sol, vinda de onde o sol está em relação à câmera
     this.viewSun.color.copy(this.sun.color); this.viewSun.intensity = this.sun.intensity * 0.6;
     if (regenEnv) {

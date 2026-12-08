@@ -44,11 +44,13 @@ await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 
 const settings = loadSettings(readStorage());
 const gfx = new Graphics($('app'), settings);
-const level = buildLevel();
+// mapa escolhido no lobby (?mapa=); sem parâmetro ou desconhecido = Porto
+const level = buildLevel(new URLSearchParams(location.search).get('mapa') ?? 'porto');
+gfx.setMapSky(level.sky);
 gfx.scene.add(level.root);
-gfx.scene.add(lampEffects(level.lamps, level.pools).group);
+gfx.scene.add(lampEffects(level.lamps, level.pools, level.lampColor).group);
 gfx.setFog(level.look.fogColor, level.look.fogDensity);
-level.colliders.push(...(await addSigns(level.root)));
+level.colliders.push(...(await addSigns(level.root, level.signs)));
 const physics = new PhysicsWorld(level.colliders, level.spawns[0].clone());
 const sfx = new Sfx();
 const effects = new Effects();
@@ -246,8 +248,8 @@ fx.add(settings, 'maxDpr', ...range('maxDpr'), 0.25).name('Escala de resolução
 fx.add(settings, 'autoRes').name('Resolução automática').onChange(() => changed());
 fx.add(settings, 'cinematic').name('Visual de cinema').onChange(() => { applyCinematic(); save(settings); });
 const lt = gui.addFolder('Luz');
-lt.add(settings, 'sunElevation', ...range('sunElevation'), 1).name('Altura do sol').onChange(() => gfx.updateSun(false)).onFinishChange(() => { gfx.updateSun(); save(settings); });
-lt.add(settings, 'sunAzimuth', ...range('sunAzimuth'), 1).name('Direção do sol').onChange(() => gfx.updateSun(false)).onFinishChange(() => { gfx.updateSun(); save(settings); });
+if (!level.sky) lt.add(settings, 'sunElevation', ...range('sunElevation'), 1).name('Altura do sol').onChange(() => gfx.updateSun(false)).onFinishChange(() => { gfx.updateSun(); save(settings); });
+if (!level.sky) lt.add(settings, 'sunAzimuth', ...range('sunAzimuth'), 1).name('Direção do sol').onChange(() => gfx.updateSun(false)).onFinishChange(() => { gfx.updateSun(); save(settings); });
 lt.add(settings, 'exposure', ...range('exposure'), 0.05).name('Exposição').onChange(() => changed());
 lt.add(settings, 'envIntensity', ...range('envIntensity'), 0.05).name('Luz do céu').onChange(() => changed());
 const ct = gui.addFolder('Controles');
@@ -266,7 +268,7 @@ const play = $('play') as HTMLButtonElement;
 
 function setPlaying(on: boolean) {
   menu.hidden = on;
-  if (on && !greeted) { greeted = true; notice(`Treino · time ${teamById(team)!.name}`, `2 bots ${rivalOf(team).name} estão caçando você`); }
+  if (on && !greeted) { greeted = true; notice(`Treino · ${level.mood} · time ${teamById(team)!.name}`, `2 bots ${rivalOf(team).name} estão caçando você`); }
   if (on) openPanel(null);
   document.body.classList.toggle('playing', on);
   if (!on) { keys.clear(); weapon.setTrigger(false); weapon.setAim(false); }

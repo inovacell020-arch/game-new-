@@ -239,3 +239,16 @@ test('menu: Jogar, Controles, Configurações e Escolher time', async ({ page })
   await expect(page.locator('#team-now')).toHaveText('Serpentes', { timeout: 60_000 });
   expect(errors).toEqual([]);
 });
+
+for (const map of ['vila-aurora', 'usina-7', 'mercado', 'telhado']) {
+  test(`mapa ${map}: abre pelo endereço do lobby, renderiza e não tem erros`, async ({ page }) => {
+    const errors = await start(page, `/?mapa=${map}&bots=0`);
+    await page.waitForTimeout(1500);
+    const info = await game(page, (g) => ({ calls: g.gfx.info.render.calls, id: (g as unknown as { level: { id: string } }).level.id }));
+    expect(info.id).toBe(map);
+    expect(info.calls).toBeGreaterThan(5);
+    expect(info.calls).toBeLessThan(150);
+    await page.screenshot({ path: `test-results/${map}.png` });
+    expect(errors).toEqual([]);
+  });
+}
