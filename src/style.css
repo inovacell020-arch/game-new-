@@ -91,30 +91,14 @@ body.cinematic #cine { display: block; }
 #death[hidden] { display: none; }
 
 /* Sair da partida: listras diagonais correndo (animação) e cantos angulados, no estilo do lobby */
-.leave { position: relative; display: flex; align-items: center; justify-content: center; gap: 10px; overflow: hidden;
-  font: 700 15px 'Chakra Petch', sans-serif; letter-spacing: .08em; text-transform: uppercase; text-decoration: none; color: var(--ink);
-  border: 1px solid rgba(242,178,51,.7); background: rgba(16,18,20,.6);
-  clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%); transition: color .15s, background .15s, transform .15s; }
-.leave::before { content: ''; position: absolute; inset: 0; z-index: -1; opacity: .35;
-  background: repeating-linear-gradient(-55deg, rgba(242,178,51,.55) 0 6px, transparent 6px 14px); background-size: 200% 100%;
-  animation: leave-stripes 1.6s linear infinite; }
-.leave:hover, .leave:focus-visible { color: #111; background: var(--accent); transform: translateY(-1px); }
-.leave:hover::before { opacity: .25; }
-.leave .ico { display: inline-block; transition: transform .2s; }
-.leave:hover .ico { transform: translateX(-4px); }
-@keyframes leave-stripes { from { background-position: 0 0 } to { background-position: -56px 0 } }
-@media (prefers-reduced-motion: reduce) { .leave::before { animation: none; } }
-#leave-menu { margin-top: 10px; min-height: 44px; }
 /* casinha do topo: sempre por cima de tudo (HUD, menu, tela de morte) */
-.home-btn { position: fixed; top: 14px; left: 18px; z-index: 50; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px 0 8px;
+.home-btn { position: fixed; top: 14px; left: 18px; z-index: 50; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px 0 7px;
   font: 700 13px 'Chakra Petch', sans-serif; letter-spacing: .1em; text-transform: uppercase; text-decoration: none; color: var(--ink);
   background: rgba(16,18,20,.62); border: 1px solid rgba(242,178,51,.75); border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.45);
   transition: background .15s, color .15s, transform .15s; }
-.home-btn svg { width: 24px; height: 24px; fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+.home-btn svg { width: 20px; height: 20px; fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
   animation: home-pulse 2.4s ease-in-out infinite; }
-.home-btn kbd { font-size: 10px; opacity: .7; }
 .home-btn:hover, .home-btn:focus-visible { background: var(--accent); color: #111; transform: translateY(-1px); }
 .home-btn:hover svg, .home-btn:focus-visible svg { stroke: #111; animation: none; }
 @keyframes home-pulse { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(-2px) } }
 @media (prefers-reduced-motion: reduce) { .home-btn svg { animation: none; } }
-.leave { isolation: isolate; }

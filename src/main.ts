@@ -94,7 +94,7 @@ const combat = new Combat({
   },
 });
 gfx.scene.add(combat.views.root);
-// ---------- Voltar ao lobby (casinha do topo e botão do menu)
+// ---------- Voltar ao lobby (casinha do topo)
 // O treino contra bots ainda não tem fim de partida: sair conta como o fim dele e dá
 // XP pelo tempo e pelos abates (vitória se abateu mais do que morreu). Quando houver
 // partidas de verdade, sair no meio delas passa a usar reportLeave (perde XP).
@@ -105,7 +105,7 @@ function finishTraining() {
   const result: MatchResult = combat.kills > combat.deaths ? 'win' : combat.kills === combat.deaths ? 'draw' : 'loss';
   try { reportMatchEnd({ result, secondsPlayed: Math.round(trainingSeconds), kills: combat.kills }); } catch { /* sem armazenamento: só volta */ }
 }
-for (const id of ['home', 'leave-menu']) $(id).addEventListener('click', finishTraining);
+$('home').addEventListener('click', finishTraining);
 
 // ?bots=0 desliga os bots (usado nos testes automáticos de outras partes do jogo)
 combat.enabled = new URLSearchParams(location.search).get('bots') !== '0';
