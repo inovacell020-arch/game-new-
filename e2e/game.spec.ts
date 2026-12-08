@@ -273,3 +273,22 @@ for (const map of ['vila-aurora', 'usina-7', 'mercado', 'telhado']) {
     expect(errors).toEqual([]);
   });
 }
+
+test('mini mapa: aparece no HUD e mostra o bot quando ele atira', async ({ page }) => {
+  const errors = await start(page, '/');
+  await expect(page.locator('#minimap')).toBeVisible();
+  const box = await page.locator('#minimap').boundingBox();
+  expect(box!.width).toBeGreaterThan(100);
+  // o bot atira (mesmo caminho do tiro de verdade): o ponto dele entra no radar
+  await page.evaluate(`(() => {
+    const g = window.__sfbr, b = g.combat.bots[0];
+    g.combat.playerHealth.hp = 1e6;
+    const from = b.body.feet.clone().setY(b.body.feet.y + 1.5);
+    g.combat.botShot(b, from, from.clone().negate().normalize(), false, 0);
+    for (const o of g.combat.bots) o.damage(1000); // ninguém mais atira: o ponto tem que sumir sozinho
+  })()`);
+  expect(await page.evaluate('window.__sfbr.minimap.pings.map((p) => p.key)')).toContain(await page.evaluate('window.__sfbr.combat.bots[0].name'));
+  // depois de ~3 s o ponto some
+  await expect.poll(() => page.evaluate('window.__sfbr.minimap.pings.length'), { timeout: 10_000 }).toBe(0);
+  expect(errors).toEqual([]);
+});
