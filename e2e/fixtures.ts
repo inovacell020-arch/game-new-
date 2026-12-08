@@ -18,6 +18,7 @@ export const test = base.extend({
   page: async ({ page }, use) => {
     const s = seedLogin();
     await page.addInitScript((s) => {
+      sessionStorage.setItem('sfbr-abertura-v1', '1'); // pula a abertura com o nome do jogo
       if (localStorage.getItem('sfbr-contas-v1')) return; // só na primeira página: depois o teste manda
       localStorage.setItem('sfbr-contas-v1', s.accounts);
       localStorage.setItem('sfbr-sessao-v1', s.session);

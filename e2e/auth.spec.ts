@@ -7,6 +7,10 @@ test('conta: cadastro, sair, entrar com o apelido e lembrar login', async ({ pag
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   await page.goto('/lobby.html');
+  // abertura com o nome do jogo; clique pula
+  await expect(page.getByRole('img', { name: 'Strike Force BR' })).toBeVisible();
+  await page.getByRole('img', { name: 'Strike Force BR' }).click();
+  await expect(page.locator('.intro')).toHaveCount(0);
   // navegador sem contas: abre direto em "Criar conta"
   await expect(page.getByRole('tab', { name: 'Criar conta' })).toHaveAttribute('aria-selected', 'true');
   const form = page.getByRole('form', { name: 'Criar conta' });
@@ -40,13 +44,14 @@ test('conta: cadastro, sair, entrar com o apelido e lembrar login', async ({ pag
 
   // lembrar login: outra aba/janela (sessionStorage novo) entra direto
   const other = await page.context().newPage();
-  await other.goto('/lobby.html');
-  await expect(other.locator('.who b')).toHaveText('Biel');
+  await other.goto('/lobby.html'); // janela nova: abertura de novo (some sozinha) e entra direto
+  await expect(other.locator('.who b')).toHaveText('Biel', { timeout: 15_000 });
   await expect(other.getByRole('tab', { name: 'Entrar' })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
-test('conta: sem lembrar, nova janela pede login; jogo sem login volta para o lobby', async ({ page }) => {
+test('conta: sem lembrar, nova janela pede login; jogo sem login volta para o lobby', async ({ page, context }) => {
+  await context.addInitScript(() => sessionStorage.setItem('sfbr-abertura-v1', '1'));
   await page.goto('/lobby.html');
   const form = page.getByRole('form', { name: 'Criar conta' });
   await form.getByLabel('E-mail').fill('ana@exemplo.com');

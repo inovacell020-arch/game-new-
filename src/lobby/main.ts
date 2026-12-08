@@ -4,6 +4,7 @@ import { Lobby, type LobbySession } from './app';
 import { h } from './dom';
 import { accounts } from '../account/accounts';
 import { showAuth } from '../account/authScreen';
+import { playIntro } from '../account/intro';
 import { activateAccount, deactivateAccount, OWNER_KEY } from '../account/profileData';
 
 const root = document.getElementById('lobby')!;
@@ -29,8 +30,11 @@ async function start(): Promise<void> {
     return;
   }
   const store = accounts();
+  // abertura com o nome do jogo (enquanto isso já confere se o login está lembrado)
+  const remembered = store.current().catch(() => null);
+  await playIntro(root);
   // "lembrar login": com sessão válida entra direto, sem pedir senha
-  const account = (await store.current()) ?? (await showAuth(root, store));
+  const account = (await remembered) ?? (await showAuth(root, store));
   const kv = storage();
   if (kv) activateAccount(kv, account);
   const session: LobbySession = {
