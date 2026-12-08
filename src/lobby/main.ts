@@ -24,9 +24,9 @@ function notice(title: string, text: string, button?: { label: string; onclick: 
 }
 
 async function start(): Promise<void> {
-  // contas precisam de criptografia do navegador: só existe em https ou localhost
-  if (!globalThis.crypto?.subtle) {
-    notice('Endereço sem segurança', 'Abra o jogo por https:// ou por http://localhost para entrar na conta. Pelo IP da rede (http://192.168...) o navegador bloqueia a proteção da senha.');
+  // sorteio seguro (sal e token) existe até em http; o hash tem versão em JS quando falta crypto.subtle
+  if (!globalThis.crypto?.getRandomValues) {
+    notice('Navegador sem suporte', 'Este navegador é antigo demais para entrar na conta. Use o Google Chrome atualizado.');
     return;
   }
   const store = accounts();
