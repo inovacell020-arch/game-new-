@@ -191,3 +191,29 @@ describe('armazém', () => {
     expect(gunShape(catalogEntry('sniper-p338')!).scope).toBe(true);
   });
 });
+
+import { CATALOG as SHOP_CATALOG } from '../src/core/catalog';
+import { crForMatch, SKINS, weaponPrice } from '../src/lobby/shop';
+describe('loja (em breve)', () => {
+  it('armas padrão são de graça; as outras têm aluguel < compra e venda < compra', () => {
+    for (const e of SHOP_CATALOG) {
+      const p = weaponPrice(e);
+      if (p.starter) { expect(p.permanent).toBe(0); expect(p.sell).toBe(0); continue; }
+      expect(p.rent[1]).toBeLessThan(p.rent[7]);
+      expect(p.rent[7]).toBeLessThan(p.rent[30]);
+      expect(p.rent[30]).toBeLessThan(p.permanent);
+      expect(p.sell).toBeLessThan(p.permanent);
+    }
+    expect(weaponPrice(SHOP_CATALOG.find((e) => e.id === 'rifle')!).starter).toBe(true);
+  });
+  it('CR por partida: vitória > derrota, abandono = 0, bônus com teto', () => {
+    expect(crForMatch({ result: 'win', minutes: 10, kills: 10 })).toBe(280);
+    expect(crForMatch({ result: 'loss', minutes: 10, kills: 10 })).toBe(155);
+    expect(crForMatch({ result: 'leave', minutes: 10, kills: 10 })).toBe(0);
+    expect(crForMatch({ result: 'win', minutes: 60, kills: 999 })).toBe(25 * 20 + 150);
+  });
+  it('skins apontam para armas que existem, ids únicos', () => {
+    for (const k of SKINS) expect(SHOP_CATALOG.some((e) => e.id === k.weapon)).toBe(true);
+    expect(new Set(SKINS.map((k) => k.id)).size).toBe(SKINS.length);
+  });
+});

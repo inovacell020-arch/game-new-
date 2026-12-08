@@ -15,11 +15,12 @@ import { CharacterPreview } from './preview';
 import { cleanName, loadProfile, NAME_MAX, PROFILE_KEY, saveProfile, type Profile } from './profile';
 import { changeRoomMap, createRoom, filterRooms, joinRoom, leaveAll, quickMatch, ROOM_NAME_MAX, setReady, type RoomFilter } from './rooms';
 import { mapThumbSvg } from './thumbs';
+import { CR_RULES, CURRENCY, RARITY, RENT_DAYS, SELL_RATE, SKINS, crForMatch, weaponPrice, type Skin } from './shop';
 
 /** Mesma chave que o jogo usa (src/main.ts). Se o jogo mudar a versão, mude aqui também. */
 export const GAME_SETTINGS_KEY = 'sfbr-graficos-v3';
 
-type Panel = 'none' | 'maps' | 'rooms' | 'create' | 'settings' | 'characters' | 'armory' | 'ranks';
+type Panel = 'none' | 'maps' | 'rooms' | 'create' | 'settings' | 'characters' | 'armory' | 'ranks' | 'shop';
 /** painéis que deixam o personagem à vista (o 3D continua desenhando) */
 const SIDE_PANELS: readonly Panel[] = ['characters', 'armory'];
 
@@ -40,6 +41,7 @@ export class Lobby {
   private loadout: Loadout = loadLoadout();
   /** grenadeSlot: espaço de granada escolhido na faixa de cima, ou -1 (automático: primeiro vazio) */
   /** lastClick: última arma clicada pelo jogador (o 2º clique nela equipa; a escolhida automaticamente não) */
+  private shop: { tab: 'armas' | 'skins' | 'ganhar'; cls: WeaponClass; selected: string } = { tab: 'armas', cls: 'rifle', selected: 'rifle' };
   private armory: { cls: WeaponClass; selected: string; grenadeSlot: number; lastClick: string } = { cls: 'rifle', selected: '', grenadeSlot: -1, lastClick: '' };
 
   private readonly el = {
@@ -123,7 +125,7 @@ export class Lobby {
           h('b', {}, p.name),
           h('span', { class: 'lvl' }, `${rank.name.toUpperCase()} · NÍVEL ${rank.level}`, h('i', { style: `--x:${Math.round(rank.progress * 100)}%` })))),
       h('div', { class: 'spacer' }),
-      h('div', { class: 'coins', title: 'Moedas (exemplo)' }, h('span', { class: 'coin' }), p.coins.toLocaleString('pt-BR')),
+      h('button', { class: 'coins', title: `${CURRENCY.name} (${CURRENCY.short}): ganhos jogando. Abrir loja`, 'aria-label': `${p.coins} ${CURRENCY.name}. Abrir loja`, onclick: () => this.open('shop') }, h('span', { class: 'coin' }), p.coins.toLocaleString('pt-BR')),
       h('button', { class: 'icon-btn', 'aria-label': 'Configurações', title: 'Configurações', onclick: () => this.open('settings') }, gearIcon()),
     );
   }
@@ -136,6 +138,7 @@ export class Lobby {
       h('button', { class: 'side-btn', onclick: () => this.open('characters') }, h('span', {}, 'Personagem')),
       h('button', { class: 'side-btn', onclick: () => this.openArmory() }, h('span', {}, 'Armazém')),
       h('button', { class: 'side-btn', onclick: () => this.open('ranks') }, h('span', {}, 'Ranking')),
+      h('button', { class: 'side-btn', onclick: () => this.open('shop') }, h('span', {}, 'Loja'), h('em', {}, 'EM BREVE')),
       soon('Missões'), soon('Amigos'),
     );
   }
@@ -200,6 +203,7 @@ export class Lobby {
     else if (this.panel === 'characters') content = this.charactersPanel();
     else if (this.panel === 'armory') content = this.armoryPanel();
     else if (this.panel === 'ranks') content = this.ranksPanel();
+    else if (this.panel === 'shop') content = this.shopPanel();
     const prev = document.activeElement;
     const keepFocus = prev instanceof HTMLElement && this.el.layer.contains(prev);
     const focusKey = keepFocus ? prev.dataset.focus : undefined;
@@ -641,6 +645,77 @@ export class Lobby {
     const idx = e.slot === 'grenade' && want !== undefined ? Math.min(want, this.loadout.grenades.length, MAX_GRENADES - 1) : undefined;
     this.setLoadout(equip(this.loadout, e.id, idx));
     toast(`${e.name} equipada.`);
+  }
+
+  // ----- loja (em breve): armas por CR (alugar ou para sempre, vender) e skins
+
+  private shopPanel(): HTMLElement {
+    const sh = this.shop;
+    const n = (v: number) => v.toLocaleString('pt-BR');
+    const cr = (v: number) => h('span', { class: 'cr' }, h('span', { class: 'coin' }), n(v));
+    const tabs = h('div', { class: 'tabs', role: 'tablist' }, ...([['armas', 'Armas'], ['skins', 'Skins'], ['ganhar', `Como ganhar ${CURRENCY.short}`]] as const).map(([id, name]) =>
+      h('button', { role: 'tab', 'data-focus': `shop-${id}`, 'aria-selected': String(sh.tab === id), class: sh.tab === id ? 'on' : '', onclick: () => { sh.tab = id; this.renderLayer(); } }, name)));
+    const banner = h('div', { class: 'shop-soon' }, h('b', {}, 'EM BREVE'),
+      h('span', {}, `A loja abre numa próxima atualização. Os preços abaixo são provisórios. Seu saldo: `), cr(this.profile.coins));
+    let body: HTMLElement;
+    if (sh.tab === 'armas') {
+      const cats = h('div', { class: 'tabs small', role: 'tablist' }, ...CATEGORIES.map((c) =>
+        h('button', { role: 'tab', 'data-focus': `shop-cat-${c.cls}`, 'aria-selected': String(c.cls === sh.cls), class: c.cls === sh.cls ? 'on' : '',
+          onclick: () => { sh.cls = c.cls; sh.selected = weaponsOf(c.cls)[0].id; this.renderLayer(); } }, c.name)));
+      const sel = catalogEntry(sh.selected) ?? weaponsOf(sh.cls)[0];
+      const grid = h('div', { class: 'gun-grid' }, ...weaponsOf(sh.cls).map((e) => {
+        const pr = weaponPrice(e);
+        return h('button', { class: `gun-tile${e.id === sel.id ? ' on' : ''}`, 'aria-pressed': String(e.id === sel.id), 'data-focus': `shop-gun-${e.id}`,
+          onclick: () => { sh.selected = e.id; this.renderLayer(); } },
+          trustedSvg(gunSvg(e), 'gun'), h('b', {}, e.name),
+          pr.starter ? h('em', { class: 'tag ok' }, 'PADRÃO') : cr(pr.permanent));
+      }));
+      const pr = weaponPrice(sel);
+      const row = (label: string, v: number) => h('div', { class: 'price-row' }, h('span', {}, label), cr(v), h('button', { class: 'btn ghost', disabled: true }, 'EM BREVE'));
+      const detail = h('div', { class: 'gun-detail shop-detail' },
+        trustedSvg(gunSvg(sel), 'gun big'), h('h3', {}, sel.name), h('p', { class: 'muted' }, sel.blurb),
+        pr.starter
+          ? h('p', {}, 'Arma padrão: já vem com a conta, de graça.')
+          : h('div', { class: 'prices' },
+            h('small', {}, `PATENTE MÍNIMA: NÍVEL ${pr.minLevel}`),
+            ...RENT_DAYS.map((d) => row(`Alugar ${d} ${d === 1 ? 'dia' : 'dias'}`, pr.rent[d])),
+            row('Para sempre', pr.permanent),
+            h('div', { class: 'price-row sell' }, h('span', {}, `Vender (volta ${Math.round(SELL_RATE * 100)}%)`), cr(pr.sell), h('span', {}))),
+        h('p', { class: 'muted' }, 'Alugada, a arma some do Armazém quando o tempo acaba. Comprada para sempre, dá para vender depois.'));
+      body = h('div', {}, cats, h('div', { class: 'armory-body' }, grid, detail));
+    } else if (sh.tab === 'skins') {
+      body = h('div', { class: 'skin-grid' }, ...SKINS.map((k) => this.skinCard(k, cr)));
+    } else {
+      const R = CR_RULES;
+      const ex = (label: string, v: number) => h('li', {}, label, ': ', h('b', {}, `${n(v)} ${CURRENCY.short}`));
+      body = h('div', { class: 'rank-rules' },
+        h('h3', {}, `Como ganhar ${CURRENCY.name}`),
+        h('ul', {},
+          h('li', {}, h('b', {}, `${R.perMinute} ${CURRENCY.short}`), ` por minuto jogado (conta até ${R.maxMinutes} min)`),
+          h('li', {}, 'Vitória vale o tempo inteiro, empate ', h('b', {}, `${R.factor.draw * 100}%`), ', derrota ', h('b', {}, `${R.factor.loss * 100}%`)),
+          h('li', {}, h('b', {}, `+${R.perKill}`), ' por abate, ', h('b', {}, `+${R.perObjective}`), ` por objetivo (até +${R.maxBonus} por partida)`),
+          h('li', {}, 'Primeira vitória do dia: ', h('b', {}, `+${R.firstWinOfDay}`)),
+          h('li', { class: 'bad' }, 'Abandonar partida: não ganha nada')),
+        h('h3', {}, 'Exemplos (partida de 10 min)'),
+        h('ul', {},
+          ex('Vitória com 12 abates', crForMatch({ result: 'win', minutes: 10, kills: 12 })),
+          ex('Derrota com 5 abates', crForMatch({ result: 'loss', minutes: 10, kills: 5 })),
+          ex('Primeira vitória do dia, 15 abates', crForMatch({ result: 'win', minutes: 10, kills: 15, firstWin: true }))),
+        h('p', { class: 'muted' }, `Uma arma boa para sempre custa umas 10 a 15 vitórias. Alugar por 1 dia sai bem mais barato. Valores provisórios.`));
+    }
+    return this.panelShell('Loja', [banner, tabs, body], { wide: true });
+  }
+
+  private skinCard(k: Skin, cr: (v: number) => HTMLElement): HTMLElement {
+    const e = catalogEntry(k.weapon)!, r = RARITY[k.rarity];
+    const svg = gunSvg(e, k.color);
+    // o padrão (camuflado, listras...) só aparece dentro do desenho da arma: máscara com o mesmo SVG
+    const mask = `url("data:image/svg+xml,${encodeURIComponent(svg.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" '))}")`;
+    return h('div', { class: `skin-card ${k.rarity}`, style: `--rar:${r.color}` },
+      h('div', { class: `skin-art p-${k.pattern}`, style: `--mask:${mask}` }, trustedSvg(svg, 'gun')),
+      h('small', { class: 'rar' }, r.name.toUpperCase()),
+      h('b', {}, k.name), h('span', { class: 'muted' }, e.name),
+      h('div', { class: 'skin-foot' }, cr(k.price), h('em', { class: 'tag' }, 'EM BREVE')));
   }
 
   // ----- patentes (nível, XP e como subir)
