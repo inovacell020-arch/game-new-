@@ -80,3 +80,28 @@ test('lobby: clicar no nível abre as patentes com a patente atual em destaque',
   await expect(panel.locator('.rank-row')).toHaveCount(90);
   await expect(panel.getByText('Como ganhar XP')).toBeVisible();
 });
+
+test('lobby: castigo por abandono trava JOGAR, criar e entrar em sala, com contagem', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('castigo-ok')) return;
+    sessionStorage.setItem('castigo-ok', '1');
+    localStorage.setItem('sfbr-progresso-v1', JSON.stringify({ xp: 0, firstWinDay: '', pending: null, history: [], leaves: [], blockedUntil: Date.now() + 4 * 60_000 }));
+  });
+  await page.goto('/lobby.html');
+  const play = page.locator('.side-right .play, .play').first();
+  await expect(play).toBeDisabled();
+  await expect(play).toContainText(/castigo/i);
+  await expect(play).toContainText(/^\s*[34]:\d\d/);
+  await expect(page.getByRole('button', { name: 'CRIAR SALA' }).first()).toBeDisabled();
+  await page.getByRole('button', { name: 'SALAS' }).click();
+  await page.locator('.room-row').first().dblclick();
+  await expect(page.locator('.room-view')).toHaveCount(0);
+  // acabou o castigo (em outra aba): volta ao normal sem recarregar
+  await page.evaluate(() => {
+    const p = JSON.parse(localStorage.getItem('sfbr-progresso-v1')!); p.blockedUntil = 0;
+    localStorage.setItem('sfbr-progresso-v1', JSON.stringify(p));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'sfbr-progresso-v1' }));
+  });
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: /JOGAR/ })).toBeEnabled();
+});

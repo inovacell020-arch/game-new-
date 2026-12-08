@@ -4,7 +4,7 @@
 
 import { catalogEntry, type CatalogEntry, type WeaponClass } from '../core/catalog';
 import { loadLoadout, MAX_GRENADES, saveLoadout, type Loadout } from '../core/loadout';
-import { MAX_LEVEL, PERF_KEYS, PERF_LABELS, PROGRESS_KEY, RANKS, SQUADS, XP_RULES, loadProgress, matchHistory, type HistoryEntry, rankBadge, rankInfo, showPendingRankUp, type Rank } from '../progression';
+import { formatCountdown, matchBlock, type MatchBlock, MAX_LEVEL, PERF_KEYS, PERF_LABELS, PROGRESS_KEY, RANKS, SQUADS, XP_RULES, loadProgress, matchHistory, type HistoryEntry, rankBadge, rankInfo, showPendingRankUp, type Rank } from '../progression';
 import { applyPreset, loadSettings, matchPreset, PRESETS, RANGES, type PresetName, type Settings } from '../core/settings';
 import { CHARACTERS, MAPS, MODES, MY_ID, characterById, findPlayer, createMockRooms, isFull, mapById, mapsForMode, modeById, roomCount, type GameMap, type ModeId, type Player, type Room } from './data';
 import { h, toast, trustedSvg } from './dom';
@@ -36,6 +36,9 @@ export class Lobby {
   private panel: Panel = 'none';
   private filter: RoomFilter = { mode: 'all', hideFull: false, query: '' };
   private selectedRoom: number | null = null;
+  /** castigo por abandono (patentes): enquanto durar, não dá para entrar em partida */
+  private block: MatchBlock = matchBlock();
+  private blockTimer = 0;
   private timers: number[] = []; // jogadores simulados ficando prontos
   private startTimer = 0; // dono simulado iniciando a partida
   private preview: CharacterPreview | null = null;
@@ -78,7 +81,9 @@ export class Lobby {
     this.renderAll();
     // voltou de uma partida: mostra XP ganho ou a nova patente (o módulo limpa sozinho)
     showPendingRankUp(root);
+    this.checkBlock(); // castigo por abandono: começa a contagem se houver
     addEventListener('storage', this.onStorage);
+    addEventListener('resize', this.onResize);
   }
 
   // ---------- atalhos de estado
@@ -98,8 +103,47 @@ export class Lobby {
   /** XP mudou em outra aba (ex.: partida aberta ao lado): atualiza o nível na barra de cima. */
   private onStorage = (e: StorageEvent): void => {
     if (e.key !== PROGRESS_KEY) return;
+    this.checkBlock();
     this.renderTop();
     if (this.panel === 'ranks') this.renderLayer();
+  };
+
+  /** Relê o castigo; enquanto houver, atualiza a contagem uma vez por segundo. */
+  private checkBlock(): void {
+    const was = this.block.blocked;
+    this.block = matchBlock();
+    if (this.block.blocked && !this.blockTimer) this.blockTimer = window.setInterval(() => this.checkBlock(), 1000);
+    if (!this.block.blocked && this.blockTimer) { clearInterval(this.blockTimer); this.blockTimer = 0; }
+    if (was || this.block.blocked) {
+      this.renderRight();
+      if (this.panel === 'rooms' || this.panel === 'create' || this.myRoom()) this.renderLayer();
+    }
+  }
+
+  /** Painel lateral aberto: o personagem vai para o espaço vazio à direita dele, inteiro e sem escurecer. */
+  private fitSide(panel: HTMLElement): void {
+    if (!panel.isConnected) return;
+    const W = this.el.layer.clientWidth || innerWidth;
+    const right = panel.getBoundingClientRect().right - this.el.layer.getBoundingClientRect().left;
+    this.el.layer.style.setProperty('--panel-end', `${Math.round(right)}px`);
+    // tela estreita (painel quase inteiro): deixa o personagem atrás, no centro
+    const free = W - right;
+    this.preview?.setShift(free > W * 0.22 ? (right + free / 2) / W - 0.5 : 0);
+  }
+
+  private blockText(): string { return `Castigo por abandono: pode jogar de novo em ${formatCountdown(this.block.msLeft)}`; }
+
+  /** Barra entrada em partida/sala durante o castigo (também protege atalhos, não só os botões). */
+  private blocked(): boolean {
+    this.block = matchBlock();
+    if (!this.block.blocked) return false;
+    toast(this.blockText(), 'warn');
+    return true;
+  }
+
+  private onResize = (): void => {
+    const panel = this.el.layer.firstElementChild;
+    if (this.el.layer.classList.contains('side-layer') && panel instanceof HTMLElement) this.fitSide(panel);
   };
 
   private onKey = (e: KeyboardEvent): void => {
@@ -164,9 +208,11 @@ export class Lobby {
         h('span', { class: 'swap' }, 'TROCAR')),
       h('div', { class: 'row2' },
         h('button', { class: 'btn ghost', onclick: () => this.open('rooms') }, 'SALAS'),
-        h('button', { class: 'btn ghost', onclick: () => this.openCreate() }, 'CRIAR SALA')),
+        h('button', { class: 'btn ghost', disabled: this.block.blocked, onclick: () => this.openCreate() }, 'CRIAR SALA')),
       this.loadoutStrip(),
-      h('button', { class: 'play', onclick: () => this.quickPlay() }, h('b', {}, 'JOGAR'), h('small', {}, 'partida rápida')),
+      this.block.blocked
+        ? h('button', { class: 'play off', disabled: true, title: this.blockText() }, h('b', {}, formatCountdown(this.block.msLeft)), h('small', {}, 'castigo por abandono'))
+        : h('button', { class: 'play', onclick: () => this.quickPlay() }, h('b', {}, 'JOGAR'), h('small', {}, 'partida rápida')),
     );
   }
 
@@ -222,7 +268,8 @@ export class Lobby {
     for (const el of [this.el.top, this.el.left, this.el.right, this.el.stage, this.el.charBar]) el.inert = !!content;
     // painel grande cobre o personagem: para de desenhar o 3D
     this.preview?.setActive(!content || side);
-    this.preview?.setShift(side ? 0.13 : 0);
+    this.preview?.setShift(0);
+    if (side && content) requestAnimationFrame(() => this.fitSide(content));
     if (!content) return;
     // re-renderizou com o foco dentro: volta para o mesmo controle (marcado com data-focus);
     // painel novo ou controle sumiu: campo com autofocus, senão o primeiro botão
@@ -325,14 +372,14 @@ export class Lobby {
     if (!r) return h('div', { class: 'room-detail empty' }, h('p', {}, 'Escolha uma sala na lista.'), h('p', { class: 'muted' }, 'Clique duas vezes para entrar direto.'));
     const map = mapById(r.mapId)!;
     const pass = h('input', { type: 'password', placeholder: 'Senha da sala', 'aria-label': 'Senha da sala', maxlength: 20 });
-    const blocked = r.playing || isFull(r);
+    const blocked = r.playing || isFull(r) || this.block.blocked;
     return h('div', { class: 'room-detail' },
       trustedSvg(mapThumbSvg(map), 'thumb'),
       h('h3', {}, r.name),
       h('p', { class: 'muted' }, `Sala ${r.id} · ${modeById(r.mode)!.name} · ${map.name}`),
       h('p', {}, `${roomCount(r)} de ${r.maxPlayers} jogadores · dono: `, h('b', {}, findPlayer(r, r.host)?.name ?? '—')),
       r.locked ? pass : null,
-      h('button', { class: 'btn', disabled: blocked, onclick: () => this.tryJoin(r.id, pass.value) }, r.playing ? 'EM JOGO' : isFull(r) ? 'SALA CHEIA' : 'ENTRAR'));
+      h('button', { class: 'btn', disabled: blocked, onclick: () => this.tryJoin(r.id, pass.value) }, r.playing ? 'EM JOGO' : isFull(r) ? 'SALA CHEIA' : this.block.blocked ? `CASTIGO ${formatCountdown(this.block.msLeft)}` : 'ENTRAR'));
   }
 
   private refreshRooms(): void {
@@ -345,6 +392,7 @@ export class Lobby {
   }
 
   private tryJoin(id: number, password: string): void {
+    if (this.blocked()) return;
     const res = joinRoom(this.rooms, id, this.me(), password);
     if (!res.ok) { toast(res.reason, 'warn'); return; }
     this.enterRoom(res.rooms, res.room);
@@ -356,6 +404,7 @@ export class Lobby {
   private draft: { name: string; mode: ModeId; mapId: string; size: number; locked: boolean; password: string } | null = null;
 
   private openCreate(): void {
+    if (this.blocked()) return;
     this.draft = this.newDraft();
     this.open('create');
   }
@@ -428,6 +477,7 @@ export class Lobby {
           h('button', { type: 'submit', class: 'btn' }, 'CRIAR SALA'))));
     form.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (this.blocked()) return;
       if (d.locked && !d.password.trim()) { toast('Digite a senha ou deixe a sala aberta.', 'warn'); pass.focus(); return; }
       const res = createRoom(this.rooms, { name: d.name, mode: d.mode, mapId: d.mapId, maxPlayers: d.size, password: d.locked ? d.password : '' }, this.me());
       if (!res.ok) { toast(res.reason, 'warn'); return; }
@@ -492,7 +542,7 @@ export class Lobby {
       ...mapsForMode(r.mode).map((m) => h('option', { value: m.id, selected: m.id === r.mapId }, m.playable ? m.name : `${m.name} (em construção)`)));
     mapSelect.addEventListener('change', () => { this.rooms = changeRoomMap(this.rooms, r.id, mapSelect.value, MY_ID); this.renderLayer(); });
     const action = host
-      ? h('button', { class: 'play small', 'data-focus': 'start', disabled: !allReady, title: allReady ? '' : 'Esperando todos ficarem prontos', onclick: () => this.launch(r) }, h('b', {}, 'INICIAR'), h('small', {}, allReady ? 'todos prontos' : 'esperando jogadores'))
+      ? h('button', { class: 'play small', 'data-focus': 'start', disabled: !allReady || this.block.blocked, title: this.block.blocked ? this.blockText() : allReady ? '' : 'Esperando todos ficarem prontos', onclick: () => this.launch(r) }, h('b', {}, 'INICIAR'), h('small', {}, this.block.blocked ? `castigo ${formatCountdown(this.block.msLeft)}` : allReady ? 'todos prontos' : 'esperando jogadores'))
       : h('button', { class: `play small${meP?.ready ? ' off' : ''}`, 'data-focus': 'ready', onclick: () => this.toggleReady(r) }, h('b', {}, meP?.ready ? 'CANCELAR' : 'PRONTO'), h('small', {}, meP?.ready ? 'esperando o dono' : 'marcar pronto'));
     return h('section', { class: 'panel wide room-view', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Sala ${r.id}` },
       h('header', {},
@@ -541,6 +591,7 @@ export class Lobby {
   }
 
   private quickPlay(): void {
+    if (this.blocked()) return;
     const room = quickMatch(this.rooms, this.profile.mode, this.profile.mapId);
     if (room) { this.tryJoin(room.id, ''); return; }
     // nenhuma sala aberta: cria uma com as escolhas atuais
@@ -550,6 +601,7 @@ export class Lobby {
   }
 
   private launch(r: Room): void {
+    if (this.blocked()) return;
     const map = mapById(r.mapId)!;
     if (!map.playable) { toast(`${map.name} ainda está em construção. Troque para o Porto para jogar.`, 'warn'); return; }
     this.clearTimers();
@@ -839,8 +891,10 @@ export class Lobby {
 
   dispose(): void {
     this.clearTimers();
+    clearInterval(this.blockTimer);
     removeEventListener('keydown', this.onKey);
     removeEventListener('storage', this.onStorage);
+    removeEventListener('resize', this.onResize);
     this.preview?.dispose();
     this.music.dispose();
   }

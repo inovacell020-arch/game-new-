@@ -47,24 +47,24 @@ export const ACTIONS: Record<Action, Timeline> = {
   // prepara (abaixa um pouco), sobe a arma ao ombro firme, segura a mira e abaixa
   aim: { duration: 3.4, keys: [
     { at: 0, pose: { gunPos: [0.04, 1.02, 0.28], gunRot: [0.2, 0.5, 0.25], crouch: 0.05 } },
-    { at: 0.25, pose: { gunPos: [0.02, 1.38, 0.26], gunRot: [0, 0.2, 0.02], headYaw: 0.3, headPitch: 0.1, crouch: 0.07, twist: 0.3, pitch: 0.1, hipShift: 0.02 } },
-    { at: 1.4, pose: { gunPos: [0.01, 1.38, 0.28], gunRot: [0.01, 0.12, 0.02], headYaw: 0.24, headPitch: 0.1, crouch: 0.07, twist: 0.36, pitch: 0.1, hipShift: 0.02 } },
+    { at: 0.25, pose: { gunPos: [0.02, 1.38, 0.3], gunRot: [0, 0.2, 0.02], headYaw: 0.3, headPitch: 0.1, crouch: 0.07, twist: 0.3, pitch: 0.1, hipShift: 0.02 } },
+    { at: 1.4, pose: { gunPos: [0.01, 1.38, 0.32], gunRot: [0.01, 0.12, 0.02], headYaw: 0.24, headPitch: 0.1, crouch: 0.07, twist: 0.36, pitch: 0.1, hipShift: 0.02 } },
     { at: 2.5, pose: {} },
   ] },
   // gira a arma de lado, olha, vira para o outro lado
   inspect: { duration: 3.8, keys: [
-    { at: 0, pose: { gunPos: [0.06, 1.2, 0.34], gunRot: [0.15, 0.1, 1.05], headYaw: 0.25, headPitch: 0.38, pitch: 0.1, twist: 0.05 } },
-    { at: 1.5, pose: { gunPos: [0.08, 1.24, 0.32], gunRot: [-0.25, 0.2, -0.55], headYaw: 0.15, headPitch: 0.32, pitch: 0.1, twist: 0.2, hipShift: -0.02 } },
+    { at: 0, pose: { gunPos: [0.08, 1.3, 0.32], gunRot: [0.15, 0.1, 0.79], headYaw: 0.25, headPitch: 0.38, pitch: 0.1, twist: 0.05 } },
+    { at: 1.5, pose: { gunPos: [0.08, 1.32, 0.32], gunRot: [-0.25, 0.3, -0.41], headYaw: 0.15, headPitch: 0.32, pitch: 0.1, twist: 0.2, hipShift: -0.02 } },
     { at: 2.7, pose: {} },
   ] },
   // inclina a arma, solta o pente, pega outro no colete, bate e puxa o ferrolho
   reload: { duration: 4.6, keys: [
-    { at: 0, pose: { gunPos: [0.06, 1.12, 0.3], gunRot: [0.4, 0.35, 0.6], headPitch: 0.35, headYaw: 0.2, pitch: 0.12, support: 'mag' } },
-    { at: 0.7, pose: { gunPos: [0.06, 1.14, 0.31], gunRot: [0.45, 0.35, 0.62], support: 'pouch', headPitch: 0.3, twist: 0.2 } },
-    { at: 1.5, pose: { support: 'mag', gunPos: [0.06, 1.12, 0.3], gunRot: [0.4, 0.35, 0.6], headPitch: 0.36, pitch: 0.12 } },
-    { at: 2.05, pose: { support: 'mag', gunPos: [0.06, 1.16, 0.3], gunRot: [0.32, 0.35, 0.55], headPitch: 0.3 } }, // tapa no pente
-    { at: 2.4, pose: { support: 'charge', gunRot: [0.2, 0.45, 0.35], gunPos: [0.05, 1.14, 0.3], headPitch: 0.2 } },
-    { at: 2.85, pose: { support: 'charge', gunRot: [0.24, 0.45, 0.38], gunPos: [0.05, 1.12, 0.26], headPitch: 0.2 } },
+    { at: 0, pose: { gunPos: [0.07, 1.22, 0.4], gunRot: [0.4, 0.35, 0.6], headPitch: 0.35, headYaw: 0.2, pitch: 0.12, support: 'mag' } },
+    { at: 0.7, pose: { gunPos: [0.07, 1.24, 0.4], gunRot: [0.45, 0.35, 0.62], support: 'pouch', headPitch: 0.3, twist: 0.2 } },
+    { at: 1.5, pose: { support: 'mag', gunPos: [0.07, 1.22, 0.4], gunRot: [0.4, 0.35, 0.6], headPitch: 0.36, pitch: 0.12 } },
+    { at: 2.05, pose: { support: 'mag', gunPos: [0.07, 1.26, 0.4], gunRot: [0.32, 0.35, 0.55], headPitch: 0.3 } }, // tapa no pente
+    { at: 2.4, pose: { support: 'charge', gunRot: [0.2, 0.45, 0.35], gunPos: [0.07, 1.24, 0.4], headPitch: 0.2 } },
+    { at: 2.85, pose: { support: 'charge', gunRot: [0.24, 0.45, 0.4], gunPos: [0.07, 1.20, 0.4], headPitch: 0.2 } },
     { at: 3.3, pose: {} },
   ] },
   // olha para um lado e para o outro, o tronco acompanha um pouco
@@ -83,15 +83,15 @@ export const ACTIONS: Record<Action, Timeline> = {
   ] },
   // puxa o ferrolho com força (a arma dá um tranco)
   rack: { duration: 2.4, keys: [
-    { at: 0, pose: { gunPos: [0.05, 1.16, 0.32], gunRot: [0.15, 0.4, 0.5], headPitch: 0.22, support: 'charge', pitch: 0.08 } },
-    { at: 0.55, pose: { gunPos: [0.05, 1.14, 0.25], gunRot: [0.2, 0.42, 0.55], headPitch: 0.22, support: 'charge', pitch: 0.06 } },
-    { at: 0.8, pose: { gunPos: [0.05, 1.17, 0.33], gunRot: [0.1, 0.4, 0.45], headPitch: 0.15, support: 'charge', pitch: 0.08 } },
+    { at: 0, pose: { gunPos: [0.06, 1.16, 0.40], gunRot: [0.15, 0.4, 0.5], headPitch: 0.22, support: 'charge', pitch: 0.08 } },
+    { at: 0.55, pose: { gunPos: [0.06, 1.12, 0.39], gunRot: [0.2, 0.42, 0.55], headPitch: 0.22, support: 'charge', pitch: 0.06 } },
+    { at: 0.8, pose: { gunPos: [0.06, 1.17, 0.41], gunRot: [0.1, 0.4, 0.45], headPitch: 0.15, support: 'charge', pitch: 0.08 } },
     { at: 1.2, pose: {} },
   ] },
   // olha para trás por cima do ombro, arma baixa colada ao peito
   'check-six': { duration: 3.2, keys: [
-    { at: 0, pose: { gunPos: [0.02, 1.12, 0.24], gunRot: [0.5, 0.75, 0.2], twist: -0.45, headYaw: -1.0, headPitch: 0.02, lean: -0.04, hipShift: -0.035, crouch: 0.06 } },
-    { at: 1.4, pose: { gunPos: [0.02, 1.12, 0.24], gunRot: [0.5, 0.75, 0.2], twist: -0.5, headYaw: -1.1, headPitch: -0.02, lean: -0.04, hipShift: -0.035, crouch: 0.06 } },
+    { at: 0, pose: { gunPos: [0.0, 1.1, 0.34], gunRot: [0.5, 0.75, 0.2], twist: -0.45, headYaw: -1.0, headPitch: 0.02, lean: -0.04, hipShift: -0.035, crouch: 0.06 } },
+    { at: 1.4, pose: { gunPos: [0.0, 1.1, 0.34], gunRot: [0.5, 0.75, 0.2], twist: -0.5, headYaw: -1.1, headPitch: -0.02, lean: -0.04, hipShift: -0.035, crouch: 0.06 } },
     { at: 2.0, pose: {} },
   ] },
   // se aquece: quica nos joelhos e solta os ombros

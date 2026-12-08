@@ -7,8 +7,17 @@ export const PROGRESS_KEY = 'sfbr-progresso-v1';
 
 /** Último acontecimento, para o lobby mostrar quando o jogador voltar. */
 export type PendingEvent =
-  | { kind: 'match'; xp: MatchXp; fromLevel: number; toLevel: number }
-  | { kind: 'leave'; lost: number; fromLevel: number; toLevel: number };
+  | { kind: 'match'; xp: MatchXp; fromLevel: number; toLevel: number;
+      /** abandono que aconteceu antes desta partida e o jogador ainda não viu */
+      leave?: LeaveNotice }
+  | { kind: 'leave'; lost: number; fromLevel: number; toLevel: number;
+      /** abandono perdoado: só aviso de que o próximo dá castigo */
+      warning: boolean;
+      /** fim do castigo (ms desde 1970), 0 se não houve */
+      blockedUntil: number };
+
+/** O que avisar sobre um abandono. */
+export interface LeaveNotice { lost: number; warning: boolean; blockedUntil: number }
 
 /** Números da partida guardados no histórico (já limpos). */
 export interface MatchStats {
@@ -43,10 +52,14 @@ export interface Progress {
   pending: PendingEvent | null;
   /** últimas partidas, a mais recente primeiro */
   history: HistoryEntry[];
+  /** quando foram os abandonos recentes (ms), para o castigo */
+  leaves: number[];
+  /** até quando não pode iniciar partida (ms), 0 = livre */
+  blockedUntil: number;
 }
 
 /** Progresso de quem nunca jogou. */
-export const newProgress = (): Progress => ({ xp: 0, firstWinDay: '', pending: null, history: [] });
+export const newProgress = (): Progress => ({ xp: 0, firstWinDay: '', pending: null, history: [], leaves: [], blockedUntil: 0 });
 const fresh = newProgress;
 
 type KV = Pick<Storage, 'getItem' | 'setItem'>;
@@ -121,14 +134,27 @@ export function statsOf(r: MatchReport): MatchStats {
 
 const addHistory = (h: HistoryEntry[], e: HistoryEntry) => [e, ...h].slice(0, HISTORY_MAX);
 
+function parseLeaveNotice(v: unknown): LeaveNotice | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  if (!isNum(o.lost)) return null;
+  const blockedUntil = isNum(o.blockedUntil) && o.blockedUntil > 0 ? o.blockedUntil : 0;
+  // salvo antigo, sem o campo: aviso se não houve castigo
+  return { lost: o.lost, blockedUntil, warning: typeof o.warning === 'boolean' ? o.warning : blockedUntil === 0 };
+}
+
 function parsePending(v: unknown): PendingEvent | null {
   if (!v || typeof v !== 'object') return null;
   const o = v as Record<string, unknown>;
   if (!isLevel(o.fromLevel) || !isLevel(o.toLevel)) return null;
-  if (o.kind === 'leave' && isNum(o.lost)) return { kind: 'leave', lost: o.lost, fromLevel: o.fromLevel, toLevel: o.toLevel };
+  if (o.kind === 'leave') {
+    const n = parseLeaveNotice(o);
+    if (n) return { kind: 'leave', fromLevel: o.fromLevel, toLevel: o.toLevel, ...n };
+  }
   if (o.kind === 'match') {
     const xp = parseMatchXp(o.xp);
-    if (xp) return { kind: 'match', xp, fromLevel: o.fromLevel, toLevel: o.toLevel };
+    const leave = parseLeaveNotice(o.leave);
+    if (xp) return { kind: 'match', xp, fromLevel: o.fromLevel, toLevel: o.toLevel, ...(leave ? { leave } : {}) };
   }
   return null;
 }
@@ -145,6 +171,8 @@ export function parseProgress(raw: string | null): Progress {
   if (typeof o.firstWinDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.firstWinDay)) out.firstWinDay = o.firstWinDay;
   out.pending = parsePending(o.pending);
   out.history = parseHistory(o.history);
+  if (Array.isArray(o.leaves)) out.leaves = o.leaves.filter((t): t is number => isNum(t) && t > 0).slice(-20);
+  if (isNum(o.blockedUntil) && o.blockedUntil > 0) out.blockedUntil = o.blockedUntil;
   return out;
 }
 
@@ -167,9 +195,12 @@ export function mergePending(old: PendingEvent | null, next: PendingEvent): Pend
     const a = old.xp, b = next.xp;
     const perf = {} as Perf;
     for (const k of PERF_KEYS) perf[k] = a.perf[k] + b.perf[k];
-    return { ...next, fromLevel, xp: { base: a.base + b.base, bonus: a.bonus + b.bonus, total: a.total + b.total, firstWin: a.firstWin || b.firstWin, perf } };
+    const leave = next.leave ?? old.leave;
+    return { ...next, fromLevel, ...(leave ? { leave } : {}), xp: { base: a.base + b.base, bonus: a.bonus + b.bonus, total: a.total + b.total, firstWin: a.firstWin || b.firstWin, perf } };
   }
-  if (old.kind === 'leave' && next.kind === 'leave') return { ...next, fromLevel, lost: old.lost + next.lost };
+  if (old.kind === 'leave' && next.kind === 'leave') return { ...next, fromLevel, lost: old.lost + next.lost }; // aviso/castigo: vale o mais novo
+  if (old.kind === 'leave' && next.kind === 'match') // partida depois de um abandono não visto: guarda o aviso
+    return { ...next, fromLevel, leave: { lost: old.lost, warning: old.warning, blockedUntil: old.blockedUntil } };
   return { ...next, fromLevel };
 }
 
@@ -181,6 +212,7 @@ export function applyMatch(p: Progress, input: MatchReport, now: Date): Progress
   const xp = matchXp(report, p.firstWinDay !== today);
   const next = p.xp + xp.total;
   return {
+    ...p,
     xp: next,
     firstWinDay: xp.firstWin ? today : p.firstWinDay,
     history: addHistory(p.history, { at: now.getTime(), result: report.result, xp: xp.total, detail: { xp, stats: statsOf(report) } }),
@@ -188,11 +220,52 @@ export function applyMatch(p: Progress, input: MatchReport, now: Date): Progress
   };
 }
 
-/** Regra pura do abandono. */
+const TIMEOUT_MS = XP_RULES.leaveTimeoutMinutes * 60_000;
+const WINDOW_MS = XP_RULES.leaveWindowHours * 3_600_000;
+
+/**
+ * Regra pura do abandono: perde XP e conta o abandono. O 1º dentro da janela só gera aviso;
+ * do 2º em diante o jogador fica alguns minutos sem poder iniciar partida.
+ */
 export function applyLeave(p: Progress, now = new Date()): Progress {
+  const t = now.getTime();
   const next = xpAfterLeave(p.xp);
   const level = rankForXp(p.xp).level;
-  return { ...p, xp: next, history: addHistory(p.history, { at: now.getTime(), result: 'leave', xp: next - p.xp }), pending: mergePending(p.pending, { kind: 'leave', lost: p.xp - next, fromLevel: level, toLevel: level }) };
+  // relógio voltou para trás: abandono "do futuro" conta como agora
+  const leaves = [...p.leaves.map((x) => Math.min(x, t)).filter((x) => t - x < WINDOW_MS), t].slice(-20);
+  const punished = leaves.length > XP_RULES.leavesForgiven;
+  const blockedUntil = punished ? t + TIMEOUT_MS : p.blockedUntil;
+  return {
+    ...p, xp: next, leaves, blockedUntil,
+    history: addHistory(p.history, { at: t, result: 'leave', xp: next - p.xp }),
+    pending: mergePending(p.pending, { kind: 'leave', lost: p.xp - next, fromLevel: level, toLevel: level, warning: !punished, blockedUntil: punished ? blockedUntil : 0 }),
+  };
+}
+
+export interface MatchBlock {
+  blocked: boolean;
+  /** ms que faltam (0 se livre); nunca mais que o castigo, mesmo se o relógio mudar */
+  msLeft: number;
+}
+
+/** Pode iniciar partida agora? Puro. */
+export function matchBlockOf(p: Progress, now = new Date()): MatchBlock {
+  const msLeft = Math.min(TIMEOUT_MS, Math.max(0, p.blockedUntil - now.getTime()));
+  return { blocked: msLeft > 0, msLeft };
+}
+
+/** Para o lobby: travar JOGAR/INICIAR/entrar em sala e mostrar a contagem. */
+export function matchBlock(kv: KV | null = storage(), now = new Date()): MatchBlock {
+  const p = loadProgress(kv);
+  // relógio voltou para trás depois do castigo: encurta o fim salvo para no máximo o castigo a partir de agora
+  if (p.blockedUntil - now.getTime() > TIMEOUT_MS) saveProgress({ ...p, blockedUntil: now.getTime() + TIMEOUT_MS }, kv);
+  return matchBlockOf(p, now);
+}
+
+/** "4:59" */
+export function formatCountdown(ms: number): string {
+  const s = Math.ceil(Math.max(0, ms) / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 /** Chamar quando a partida termina normalmente. */
@@ -203,8 +276,8 @@ export function reportMatchEnd(report: MatchReport, kv: KV | null = storage(), n
 }
 
 /** Chamar quando o jogador sai de uma partida em andamento (menu, fechar aba). */
-export function reportLeave(kv: KV | null = storage()): Progress {
-  const p = applyLeave(loadProgress(kv));
+export function reportLeave(kv: KV | null = storage(), now = new Date()): Progress {
+  const p = applyLeave(loadProgress(kv), now);
   saveProgress(p, kv);
   return p;
 }

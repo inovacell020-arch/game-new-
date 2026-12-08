@@ -1,6 +1,6 @@
 // Página de teste das patentes: tabela das 90 insígnias e simulador de partida.
 
-import { RANKS, XP_RULES, newProgress, loadProgress, rankBadge, rankInfo, reportLeave, reportMatchEnd, saveProgress, showPendingRankUp, type MatchResult } from './index';
+import { RANKS, XP_RULES, formatCountdown, matchBlock, newProgress, loadProgress, rankBadge, rankInfo, reportLeave, reportMatchEnd, saveProgress, showPendingRankUp, type MatchResult } from './index';
 
 const css = `
 :root{--ink:#f3ede2;--muted:#a8a294;--accent:#f2b233;--line:rgba(255,255,255,.14)}
@@ -14,6 +14,8 @@ h1{margin:0 0 4px;letter-spacing:.06em}h1 span{color:var(--accent)}
 .me b{font-size:20px}.me small{color:var(--muted);display:block}
 .sim{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 22px}
 .sim button{font:inherit;color:var(--ink);background:rgba(255,255,255,.06);border:1px solid var(--line);padding:8px 14px;cursor:pointer}
+.block{color:#ffcf6b;margin:0 0 12px;min-height:1.2em}
+.sim button:disabled{opacity:.4;cursor:not-allowed}
 .sim button:hover{background:rgba(255,255,255,.12)}.sim .leave{border-color:#ff6a3d;color:#ffb39c}
 .sim label{display:flex;align-items:center;gap:6px;color:var(--muted)}
 .sim input{width:70px;font:inherit;background:#111;color:var(--ink);border:1px solid var(--line);padding:6px}
@@ -38,7 +40,10 @@ function t(tag: string, cls = '', text = ''): HTMLElement {
   return e;
 }
 
+let tick = 0;
+
 function render(): void {
+  clearInterval(tick);
   const p = loadProgress();
   const info = rankInfo(p.xp);
   root.replaceChildren();
@@ -58,6 +63,9 @@ function render(): void {
     t('small', '', info.next ? `${fmt(info.xpToNext)} XP para ${info.next.name}` : 'Patente máxima'));
   me.append(badge, who);
   root.append(me);
+  const block = t('p', 'block');
+  block.setAttribute('role', 'status');
+  root.append(block);
 
   const sim = t('div', 'sim');
   const minutes = document.createElement('input');
@@ -81,19 +89,29 @@ function render(): void {
     render(); showPendingRankUp(document.body);
   };
   const btn = (label: string, fn: () => void, cls = '') => { const b = t('button', cls, label) as HTMLButtonElement; b.type = 'button'; b.onclick = fn; return b; };
-  sim.append(lm, lk, lh, la, lp, btn('Vitória', play('win')), btn('Empate', play('draw')), btn('Derrota', play('loss')),
-    btn('Abandonar partida', () => { reportLeave(); render(); showPendingRankUp(document.body); }, 'leave'),
+  const playBtns = [btn('Vitória', play('win')), btn('Empate', play('draw')), btn('Derrota', play('loss')),
+    btn('Abandonar partida', () => { reportLeave(); render(); showPendingRankUp(document.body); }, 'leave')];
+  // castigo: sem iniciar partida enquanto conta
+  const upd = () => {
+    const b = matchBlock();
+    block.textContent = b.blocked ? `Castigo por abandono: pode iniciar partida de novo em ${formatCountdown(b.msLeft)}` : '';
+    for (const x of playBtns) (x as HTMLButtonElement).disabled = b.blocked;
+  };
+  sim.append(lm, lk, lh, la, lp, ...playBtns,
     btn('+500.000 XP (teste)', () => { const q = loadProgress(); const before = rankInfo(q.xp).level; q.xp += 500_000;
       q.pending = { kind: 'match', xp: { base: 500_000, bonus: 0, total: 500_000, firstWin: false, perf: { kills: 0, assists: 0, headshots: 0, objectives: 0, accuracy: 0, place: 0 } }, fromLevel: before, toLevel: rankInfo(q.xp).level };
       saveProgress(q); render(); showPendingRankUp(document.body); }),
     btn('Zerar', () => { saveProgress(newProgress()); render(); }));
   root.append(sim);
+  upd();
+  tick = window.setInterval(upd, 1000);
 
   root.append(t('p', 'rules',
     `XP por partida: ${XP_RULES.perMinute} por minuto (até ${XP_RULES.maxMinutes} min) × vitória 1 / empate 0,75 / derrota 0,5. `
     + `Desempenho: ${XP_RULES.perKill} por abate, +${XP_RULES.perHeadshot} se na cabeça, ${XP_RULES.perAssist} por assistência, ${XP_RULES.perObjective} por objetivo, `
     + `precisão até ${XP_RULES.maxAccuracy} (com ${XP_RULES.minShotsForAccuracy}+ tiros), 1º do placar ${XP_RULES.mvp} e 2º/3º ${XP_RULES.top3} (total até ${XP_RULES.maxBonus}). Primeira vitória do dia: tempo ×${XP_RULES.firstWinMultiplier}. `
-    + `Abandonar: não ganha nada e perde ${XP_RULES.leavePenalty} XP, sem cair de patente.`));
+    + `Abandonar: não ganha nada e perde ${XP_RULES.leavePenalty} XP, sem cair de patente. O 1º abandono em ${XP_RULES.leaveWindowHours} h só gera aviso; `
+    + `do 2º em diante, ${XP_RULES.leaveTimeoutMinutes} minutos sem poder iniciar partida.`));
 
   let group = '';
   let grid: HTMLElement | null = null;
