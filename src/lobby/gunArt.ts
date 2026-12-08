@@ -87,3 +87,18 @@ export function gunSvg(e: CatalogEntry, color = 'currentColor'): string {
   if (g.suppressor) parts.push(`<rect x="${ex}" y="${top + 1}" width="${S(0.08)}" height="8" rx="2"/>`);
   return `<svg viewBox="0 0 200 80" aria-hidden="true"><g fill="${color}">${parts.join('')}</g></svg>`;
 }
+
+/**
+ * Foto da arma texturizada (os mesmos modelos 3D do jogo, fotografados em
+ * public/armas/<id>.webp). Se a foto não carregar, volta para a silhueta.
+ */
+export function gunPic(e: CatalogEntry, cls = 'gun'): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = `${cls} pic`;
+  const img = document.createElement('img');
+  img.alt = ''; img.decoding = 'async'; img.draggable = false;
+  img.src = `./armas/${encodeURIComponent(e.id)}.webp`;
+  img.addEventListener('error', () => { wrap.classList.remove('pic'); wrap.innerHTML = gunSvg(e); }, { once: true });
+  wrap.append(img);
+  return wrap;
+}

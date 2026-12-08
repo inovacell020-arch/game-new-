@@ -32,3 +32,36 @@ cam.position.set(one ? 0.3 : 0, one ? 0.15 : -(rows - 1) * cellH / 2 + 0.3, one 
 cam.lookAt(0, one ? 0 : -(rows - 1) * cellH / 2, 0);
 renderer.setAnimationLoop(() => renderer.render(scene, cam));
 Object.assign(window, { __ready: true });
+
+// ?thumbs=1: gera a foto de cada arma (fundo transparente, vista de lado um pouco de 3/4)
+// para o Armazém. Resultado em window.__thumbs (id -> PNG em data URL).
+if (new URLSearchParams(location.search).get('thumbs') === '1') {
+  renderer.setAnimationLoop(null);
+  const W = 640, H = 250;
+  const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+  r.setPixelRatio(1); r.setSize(W, H); r.toneMapping = THREE.AgXToneMapping; r.toneMappingExposure = 1.3; r.setClearColor(0x000000, 0);
+  const s = new THREE.Scene();
+  s.environment = scene.environment; s.environmentIntensity = 0.9;
+  const key = new THREE.DirectionalLight(0xfff1dc, 2.6); key.position.set(1, 2.5, 2); s.add(key);
+  const rim = new THREE.DirectionalLight(0xbcd4ff, 1.4); rim.position.set(-2, 1, -2); s.add(rim);
+  const out: Record<string, string> = {};
+  for (const id of MODEL_IDS) {
+    const m = buildGun(id);
+    m.group.scale.setScalar(1);
+    const holder = new THREE.Group();
+    holder.add(m.group);
+    // cano para a direita, girado um pouco para mostrar volume
+    holder.rotation.set(id.startsWith('gren') ? 0.15 : 0.08, -Math.PI / 2 + 0.32, 0);
+    s.add(holder);
+    holder.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(holder), c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+    const pad = 1.08, aspect = W / H;
+    const halfH = Math.max(size.y, size.x / aspect) * pad / 2;
+    const cam = new THREE.OrthographicCamera(-halfH * aspect, halfH * aspect, halfH, -halfH, 0.01, 10);
+    cam.position.set(c.x, c.y, c.z + 3); cam.lookAt(c);
+    r.render(s, cam);
+    out[id] = r.domElement.toDataURL('image/png');
+    s.remove(holder); m.dispose();
+  }
+  Object.assign(window, { __thumbs: out });
+}
