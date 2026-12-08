@@ -10,8 +10,7 @@ const NAME_RE = /^[\p{L}\p{N}_\-. ]+$/u;
 
 export interface Profile {
   name: string;
-  /** nível e moedas são de exemplo até existir servidor */
-  level: number;
+  /** moedas de exemplo até existir servidor (o nível vem das patentes: src/progression) */
   coins: number;
   characterId: string;
   mode: ModeId;
@@ -19,7 +18,7 @@ export interface Profile {
 }
 
 export const DEFAULT_PROFILE: Profile = {
-  name: 'Recruta', level: 7, coins: 1250, characterId: CHARACTERS[0].id, mode: 'tdm', mapId: MAPS[0].id,
+  name: 'Jogador', coins: 1250, characterId: CHARACTERS[0].id, mode: 'tdm', mapId: MAPS[0].id,
 };
 
 /** Limpa o apelido. Devolve null se não for válido. */
@@ -45,7 +44,7 @@ export function loadProfile(raw: string | null): Profile {
   return out;
 }
 
-/** O que vai para o localStorage (nível e moedas não: virão do servidor). */
+/** O que vai para o localStorage (moedas não: virão do servidor). */
 export function saveProfile(p: Profile): string {
   return JSON.stringify({ name: p.name, characterId: p.characterId, mode: p.mode, mapId: p.mapId });
 }

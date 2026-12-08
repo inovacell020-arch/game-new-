@@ -2,9 +2,14 @@
 // lista de salas, escolha de mapa/modo e configurações.
 // Sem servidor ainda: salas e outros jogadores são simulados (marcados no código).
 
+import { catalogEntry, type CatalogEntry, type WeaponClass } from '../core/catalog';
+import { loadLoadout, MAX_GRENADES, saveLoadout, type Loadout } from '../core/loadout';
+import { MAX_LEVEL, PROGRESS_KEY, RANKS, SQUADS, XP_RULES, loadProgress, rankBadge, rankInfo, showPendingRankUp, type Rank } from '../progression';
 import { applyPreset, loadSettings, matchPreset, PRESETS, RANGES, type PresetName, type Settings } from '../core/settings';
 import { CHARACTERS, MAPS, MODES, MY_ID, characterById, findPlayer, createMockRooms, isFull, mapById, mapsForMode, modeById, roomCount, type GameMap, type ModeId, type Player, type Room } from './data';
 import { h, toast, trustedSvg } from './dom';
+import { CATEGORIES, SLOT_NAMES, equip, isEquipped, statBars, unequipGrenade, weaponsOf } from './armory';
+import { gunSvg } from './gunArt';
 import { gameUrl } from './launch';
 import { CharacterPreview } from './preview';
 import { cleanName, loadProfile, NAME_MAX, PROFILE_KEY, saveProfile, type Profile } from './profile';
@@ -14,7 +19,9 @@ import { mapThumbSvg } from './thumbs';
 /** Mesma chave que o jogo usa (src/main.ts). Se o jogo mudar a versão, mude aqui também. */
 export const GAME_SETTINGS_KEY = 'sfbr-graficos-v3';
 
-type Panel = 'none' | 'maps' | 'rooms' | 'create' | 'settings' | 'characters';
+type Panel = 'none' | 'maps' | 'rooms' | 'create' | 'settings' | 'characters' | 'armory' | 'ranks';
+/** painéis que deixam o personagem à vista (o 3D continua desenhando) */
+const SIDE_PANELS: readonly Panel[] = ['characters', 'armory'];
 
 function read(key: string): string | null { try { return localStorage.getItem(key); } catch { return null; } }
 function write(key: string, v: string): void { try { localStorage.setItem(key, v); } catch { /* modo privado: segue sem salvar */ } }
@@ -30,6 +37,10 @@ export class Lobby {
   private timers: number[] = []; // jogadores simulados ficando prontos
   private startTimer = 0; // dono simulado iniciando a partida
   private preview: CharacterPreview | null = null;
+  private loadout: Loadout = loadLoadout();
+  /** grenadeSlot: espaço de granada escolhido na faixa de cima, ou -1 (automático: primeiro vazio) */
+  /** lastClick: última arma clicada pelo jogador (o 2º clique nela equipa; a escolhida automaticamente não) */
+  private armory: { cls: WeaponClass; selected: string; grenadeSlot: number; lastClick: string } = { cls: 'rifle', selected: '', grenadeSlot: -1, lastClick: '' };
 
   private readonly el = {
     top: h('header', { class: 'topbar' }),
@@ -51,18 +62,22 @@ export class Lobby {
     try {
       this.preview = new CharacterPreview(this.el.stage);
       this.preview.setCharacter(this.character());
+      this.preview.setWeapon(catalogEntry(this.loadout.primary)!);
     } catch {
       // sem WebGL: o lobby funciona igual, só sem o boneco 3D
       this.el.stage.append(h('p', { class: 'no-3d' }, 'Seu navegador não mostrou o 3D. O lobby funciona normalmente.'));
     }
     addEventListener('keydown', this.onKey);
     this.renderAll();
+    // voltou de uma partida: mostra XP ganho ou a nova patente (o módulo limpa sozinho)
+    showPendingRankUp(root);
+    addEventListener('storage', this.onStorage);
   }
 
   // ---------- atalhos de estado
 
   private character() { return characterById(this.profile.characterId) ?? CHARACTERS[0]; }
-  private me(): Player { return { id: MY_ID, name: this.profile.name, level: this.profile.level, ready: false }; }
+  private me(): Player { return { id: MY_ID, name: this.profile.name, level: rankInfo(loadProgress().xp).level, ready: false }; }
   private myRoom(): Room | undefined { return this.rooms.find((r) => r.id === this.roomId); }
 
   private saveProfile(): void { write(PROFILE_KEY, saveProfile(this.profile)); }
@@ -72,6 +87,13 @@ export class Lobby {
     this.panel = p;
     this.renderLayer();
   }
+
+  /** XP mudou em outra aba (ex.: partida aberta ao lado): atualiza o nível na barra de cima. */
+  private onStorage = (e: StorageEvent): void => {
+    if (e.key !== PROGRESS_KEY) return;
+    this.renderTop();
+    if (this.panel === 'ranks') this.renderLayer();
+  };
 
   private onKey = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape') return;
@@ -91,14 +113,15 @@ export class Lobby {
 
   private renderTop(): void {
     const p = this.profile;
-    const xp = (p.level * 37) % 100; // barra de experiência de exemplo
+    const rank = rankInfo(loadProgress().xp);
+    const tip = rank.next ? `${rank.name} · faltam ${rank.xpToNext.toLocaleString('pt-BR')} XP para ${rank.next.name}` : `${rank.name} · patente máxima`;
     this.el.top.replaceChildren(
       h('div', { class: 'brand' }, h('b', {}, 'STRIKE FORCE'), h('span', {}, 'BR')),
-      h('button', { class: 'profile', title: 'Mudar apelido nas configurações', onclick: () => this.open('settings') },
-        h('span', { class: 'avatar' }, p.name.slice(0, 1).toUpperCase()),
+      h('button', { class: 'profile', title: tip, 'aria-label': `Perfil de ${p.name}: ${tip}. Abrir patentes`, onclick: () => this.open('ranks') },
+        trustedSvg(rankBadge(rank.level, 38), 'avatar badge'),
         h('span', { class: 'who' },
           h('b', {}, p.name),
-          h('span', { class: 'lvl' }, `NÍVEL ${p.level}`, h('i', { style: `--x:${xp}%` })))),
+          h('span', { class: 'lvl' }, `${rank.name.toUpperCase()} · NÍVEL ${rank.level}`, h('i', { style: `--x:${Math.round(rank.progress * 100)}%` })))),
       h('div', { class: 'spacer' }),
       h('div', { class: 'coins', title: 'Moedas (exemplo)' }, h('span', { class: 'coin' }), p.coins.toLocaleString('pt-BR')),
       h('button', { class: 'icon-btn', 'aria-label': 'Configurações', title: 'Configurações', onclick: () => this.open('settings') }, gearIcon()),
@@ -111,7 +134,9 @@ export class Lobby {
     const soon = (label: string) => h('button', { class: 'side-btn soon', onclick: () => toast(`${label}: em breve.`) }, h('span', {}, label), h('em', {}, 'EM BREVE'));
     this.el.left.replaceChildren(
       h('button', { class: 'side-btn', onclick: () => this.open('characters') }, h('span', {}, 'Personagem')),
-      soon('Arsenal'), soon('Missões'), soon('Ranking'), soon('Amigos'),
+      h('button', { class: 'side-btn', onclick: () => this.openArmory() }, h('span', {}, 'Armazém')),
+      h('button', { class: 'side-btn', onclick: () => this.open('ranks') }, h('span', {}, 'Ranking')),
+      soon('Missões'), soon('Amigos'),
     );
   }
 
@@ -130,6 +155,7 @@ export class Lobby {
       h('div', { class: 'row2' },
         h('button', { class: 'btn ghost', onclick: () => this.open('rooms') }, 'SALAS'),
         h('button', { class: 'btn ghost', onclick: () => this.openCreate() }, 'CRIAR SALA')),
+      this.loadoutStrip(),
       h('button', { class: 'play', onclick: () => this.quickPlay() }, h('b', {}, 'JOGAR'), h('small', {}, 'partida rápida')),
     );
   }
@@ -170,21 +196,26 @@ export class Lobby {
     else if (this.panel === 'create') content = this.createPanel();
     else if (this.panel === 'settings') content = this.settingsPanel();
     else if (this.panel === 'characters') content = this.charactersPanel();
+    else if (this.panel === 'armory') content = this.armoryPanel();
+    else if (this.panel === 'ranks') content = this.ranksPanel();
     const prev = document.activeElement;
     const keepFocus = prev instanceof HTMLElement && this.el.layer.contains(prev);
     const focusKey = keepFocus ? prev.dataset.focus : undefined;
     this.el.layer.hidden = !content;
+    const side = !room && SIDE_PANELS.includes(this.panel);
+    this.el.layer.classList.toggle('side-layer', side);
     this.el.layer.replaceChildren(...(content ? [content] : []));
     // painel aberto: o resto da tela fica fora do alcance do Tab e de leitores de tela
     for (const el of [this.el.top, this.el.left, this.el.right, this.el.stage, this.el.charBar]) el.inert = !!content;
     // painel grande cobre o personagem: para de desenhar o 3D
-    this.preview?.setActive(!content || this.panel === 'characters');
+    this.preview?.setActive(!content || side);
+    this.preview?.setShift(side ? 0.13 : 0);
     if (!content) return;
     // re-renderizou com o foco dentro: volta para o mesmo controle (marcado com data-focus);
     // painel novo ou controle sumiu: campo com autofocus, senão o primeiro botão
     const again = focusKey ? content.querySelector<HTMLElement>(`[data-focus="${focusKey}"]`) : null;
-    if (again) again.focus();
-    else if (!keepFocus || !prev.isConnected) (content.querySelector<HTMLElement>('[autofocus]') ?? content.querySelector<HTMLElement>('button'))?.focus();
+    if (again && !(again as HTMLButtonElement).disabled) again.focus();
+    else if (!keepFocus || !prev.isConnected || again) (content.querySelector<HTMLElement>('[autofocus]') ?? content.querySelector<HTMLElement>('button'))?.focus();
   }
 
   private panelShell(title: string, body: HTMLElement[], opts: { wide?: boolean; onClose?: () => void } = {}): HTMLElement {
@@ -390,7 +421,7 @@ export class Lobby {
         const p = list[i];
         if (!p) return h('div', { class: 'slot empty' }, 'vaga livre');
         return h('div', { class: `slot${p.id === MY_ID ? ' me' : ''}` },
-          h('span', { class: 'lv' }, String(p.level)),
+          h('span', { class: 'lv', title: `Nível ${p.level}` }, trustedSvg(rankBadge(p.level, 20), 'badge')),
           h('span', { class: 'pn' }, p.name),
           p.id === r.host ? h('em', { class: 'tag host' }, 'DONO') : h('em', { class: `tag ${p.ready ? 'ok' : ''}` }, p.ready ? 'PRONTO' : 'ESPERANDO'));
       }));
@@ -462,6 +493,148 @@ export class Lobby {
     location.href = gameUrl({ mapId: map.id, mode: r.mode, roomId: r.id });
   }
 
+  // ----- armazém (escolher e equipar armas)
+
+  private openArmory(cls?: WeaponClass, selected?: string, grenadeSlot = -1): void {
+    const c = cls ?? catalogEntry(this.loadout.primary)!.cls;
+    this.armory.grenadeSlot = grenadeSlot;
+    this.armory.lastClick = '';
+    this.armory.cls = c;
+    this.armory.selected = selected ?? this.equippedOf(c) ?? weaponsOf(c)[0].id;
+    this.open('armory');
+  }
+
+  /** Arma equipada dessa categoria, se houver. */
+  private equippedOf(cls: WeaponClass): string | undefined {
+    return [this.loadout.primary, this.loadout.secondary, ...this.loadout.grenades].find((id) => catalogEntry(id)?.cls === cls);
+  }
+
+  private setLoadout(l: Loadout): void {
+    const primaryChanged = l.primary !== this.loadout.primary;
+    this.loadout = saveLoadout(l);
+    if (primaryChanged) this.preview?.setWeapon(catalogEntry(this.loadout.primary)!);
+    this.renderRight();
+    this.renderLayer();
+  }
+
+  /** Resumo do equipamento no lado direito da tela principal. */
+  private loadoutStrip(): HTMLElement {
+    const p = catalogEntry(this.loadout.primary)!, s = catalogEntry(this.loadout.secondary)!;
+    const nades = this.loadout.grenades.map((id) => catalogEntry(id)!);
+    return h('button', { class: 'loadout-mini', onclick: () => this.openArmory(), 'aria-label': `Equipamento: ${p.name}, ${s.name}. Abrir Armazém` },
+      trustedSvg(gunSvg(p), 'gun'),
+      h('span', { class: 'lm-text' }, h('b', {}, p.name), h('small', {}, `${s.name} · ${nades.length ? nades.map((g) => g.name.replace('Granada de ', '')).join(' + ') : 'sem granadas'}`)),
+      h('span', { class: 'swap' }, 'ARMAZÉM'));
+  }
+
+  private armoryPanel(): HTMLElement {
+    const a = this.armory, l = this.loadout;
+    const sel = catalogEntry(a.selected) ?? weaponsOf(a.cls)[0];
+    const slot = (label: string, id: string | undefined, on: boolean, onPick: () => void, onClear?: () => void, focus = '') =>
+      h('div', { class: `ls-slot${on ? ' on' : ''}` },
+        h('button', { class: 'ls-main', onclick: onPick, 'data-focus': focus },
+          h('small', {}, label),
+          id ? trustedSvg(gunSvg(catalogEntry(id)!), 'gun') : h('span', { class: 'gun empty' }, 'vazio'),
+          h('b', {}, id ? catalogEntry(id)!.name : 'Escolher')),
+        onClear && id ? h('button', { class: 'ls-x', 'aria-label': `Tirar ${catalogEntry(id)!.name}`, onclick: onClear }, '✕') : null);
+    const strip = h('div', { class: 'ls' },
+      slot(SLOT_NAMES.primary, l.primary, sel.id === l.primary, () => this.openArmory(catalogEntry(l.primary)!.cls, l.primary), undefined, 'slot-p'),
+      slot(SLOT_NAMES.secondary, l.secondary, sel.id === l.secondary, () => this.openArmory('pistol', l.secondary), undefined, 'slot-s'),
+      // granada: destaca o espaço sendo editado (a mesma granada pode estar nos dois)
+      ...Array.from({ length: MAX_GRENADES }, (_, i) => slot(`${SLOT_NAMES.grenade} ${i + 1}`, l.grenades[i], a.cls === 'grenade' && a.grenadeSlot === Math.min(i, l.grenades.length), () => {
+        this.openArmory('grenade', l.grenades[i], Math.min(i, l.grenades.length));
+      }, () => this.setLoadout(unequipGrenade(l, i)), `slot-g${i}`)));
+    const tabs = h('div', { class: 'tabs', role: 'tablist' }, ...CATEGORIES.map((c) =>
+      h('button', { role: 'tab', 'data-focus': `cat-${c.cls}`, 'aria-selected': String(c.cls === a.cls), class: c.cls === a.cls ? 'on' : '',
+        onclick: () => this.openArmory(c.cls) }, c.name)));
+    const grid = h('div', { class: 'gun-grid' }, ...weaponsOf(a.cls).map((e) =>
+      h('button', { class: `gun-tile${e.id === sel.id ? ' on' : ''}`, 'aria-pressed': String(e.id === sel.id), 'data-focus': `gun-${e.id}`,
+        // 1º clique escolhe; clicar de novo na mesma arma equipa
+        onclick: () => {
+          if (this.armory.lastClick === e.id) { if (!(e.slot !== 'grenade' && isEquipped(this.loadout, e.id))) this.equipSelected(e); return; }
+          this.armory.selected = this.armory.lastClick = e.id; this.renderLayer();
+        } },
+      trustedSvg(gunSvg(e), 'gun'),
+      h('b', {}, e.name),
+      isEquipped(l, e.id) && h('em', { class: 'tag ok' }, 'EQUIPADA'))));
+    return this.panelShell('Armazém', [strip, tabs, h('div', { class: 'armory-body' }, grid, this.gunDetail(sel))], { wide: true });
+  }
+
+  private gunDetail(e: CatalogEntry): HTMLElement {
+    const l = this.loadout;
+    let actions: HTMLElement;
+    if (e.slot === 'grenade') {
+      actions = h('div', { class: 'row2' }, ...Array.from({ length: MAX_GRENADES }, (_, i) =>
+        h('button', { class: `btn${l.grenades[i] === e.id ? ' ghost' : ''}`, 'data-focus': `eq-g${i}`, disabled: i > l.grenades.length,
+          onclick: () => this.equipSelected(e, i) }, l.grenades[i] === e.id ? `NA GRANADA ${i + 1}` : `EQUIPAR NA ${i + 1}`)));
+    } else {
+      const on = isEquipped(l, e.id);
+      actions = h('button', { class: `btn${on ? ' ghost' : ''}`, 'data-focus': 'eq', disabled: on, onclick: () => this.equipSelected(e) },
+        on ? 'EQUIPADA' : `EQUIPAR COMO ${SLOT_NAMES[e.slot].toUpperCase()}`);
+    }
+    return h('div', { class: 'gun-detail' },
+      trustedSvg(gunSvg(e), 'gun big'),
+      h('h3', {}, e.name),
+      h('p', { class: 'muted' }, e.blurb),
+      h('div', { class: 'stats' }, ...statBars(e).map((b) =>
+        h('div', { class: 'stat' }, h('span', {}, b.label), h('i', { style: `--x:${Math.round(b.value * 100)}%` }), h('output', {}, b.text)))),
+      actions,
+      e.slot === 'primary' ? h('p', { class: 'muted' }, 'A arma principal aparece na mão do seu personagem.') : null,
+      // honesto: o jogo ainda não usa o catálogo novo (a parte do jogo está fazendo isso)
+      h('p', { class: 'muted' }, 'Clique de novo numa arma para equipar. As armas novas entram na partida na próxima atualização do jogo.'));
+  }
+
+  private equipSelected(e: CatalogEntry, grenadeIndex?: number): void {
+    const want = grenadeIndex ?? (this.armory.grenadeSlot >= 0 ? this.armory.grenadeSlot : undefined);
+    const idx = e.slot === 'grenade' && want !== undefined ? Math.min(want, this.loadout.grenades.length, MAX_GRENADES - 1) : undefined;
+    this.setLoadout(equip(this.loadout, e.id, idx));
+    toast(`${e.name} equipada.`);
+  }
+
+  // ----- patentes (nível, XP e como subir)
+
+  private ranksPanel(): HTMLElement {
+    const xp = loadProgress().xp, info = rankInfo(xp);
+    const n = (v: number) => Math.round(v).toLocaleString('pt-BR');
+    const tierName = (r: Rank) => SQUADS.find((s) => s.tier === r.tier)?.name ?? TIER_NAMES[r.tier] ?? '';
+    const hero = h('div', { class: 'rank-hero' },
+      trustedSvg(rankBadge(info.level, 112), 'badge big'),
+      h('div', { class: 'rank-now' },
+        h('small', {}, `NÍVEL ${info.level} DE ${MAX_LEVEL} · ${tierName(info.rank).toUpperCase()}`),
+        h('b', {}, info.name),
+        h('div', { class: 'xpbar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(info.progress * 100), 'aria-label': 'Progresso até a próxima patente' },
+          h('i', { style: `--x:${(info.progress * 100).toFixed(1)}%` })),
+        h('p', { class: 'muted' }, info.next
+          ? `${n(xp)} XP · faltam ${n(info.xpToNext)} XP para ${info.next.name}`
+          : `${n(xp)} XP · você chegou na patente máxima`)),
+      info.next ? h('div', { class: 'rank-next' }, h('small', {}, 'PRÓXIMA'), trustedSvg(rankBadge(info.next.level, 56), 'badge'), h('span', {}, info.next.name)) : null);
+    const R = XP_RULES;
+    const rules = h('div', { class: 'rank-rules' },
+      h('h3', {}, 'Como ganhar XP'),
+      h('ul', {},
+        h('li', {}, h('b', {}, `${R.perMinute} XP`), ` por minuto jogado (conta até ${R.maxMinutes} min)`),
+        h('li', {}, 'Vitória vale o tempo inteiro, empate ', h('b', {}, `${Math.round(R.factor.draw * 100)}%`), ', derrota ', h('b', {}, `${Math.round(R.factor.loss * 100)}%`)),
+        h('li', {}, h('b', {}, `+${R.perKill}`), ' por abate e ', h('b', {}, `+${R.perObjective}`), ` por objetivo (bomba, etc.), até +${R.maxBonus} por partida`),
+        h('li', {}, 'Primeira vitória do dia: tempo vale ', h('b', {}, `${R.firstWinMultiplier}x`)),
+        h('li', { class: 'bad' }, 'Abandonar partida: ', h('b', {}, `−${R.leavePenalty} XP`), ' (nunca desce de patente)')),
+      h('p', { class: 'muted' }, 'O XP chega quando a partida termina. Por enquanto o jogo ainda não conta as partidas (vem na próxima atualização).'));
+    // lista de todas as patentes, agrupadas
+    const list = h('div', { class: 'rank-list', 'aria-label': 'Todas as patentes' });
+    // um bloco por grupo: o título fixo (sticky) fica só dentro do próprio grupo
+    let group: HTMLElement | null = null, lastTier = '';
+    for (const r of RANKS) {
+      if (r.tier !== lastTier) { lastTier = r.tier; group = h('div', { class: 'rank-group' }, h('h4', {}, tierName(r))); list.append(group); }
+      const state = r.level < info.level ? 'done' : r.level === info.level ? 'now' : 'locked';
+      group!.append(h('div', { class: `rank-row ${state}`, 'data-level': r.level },
+        trustedSvg(rankBadge(r.level, 30), 'badge'),
+        h('span', { class: 'rn' }, h('small', {}, String(r.level)), r.name),
+        h('span', { class: 'rx' }, r.level === 1 ? 'início' : `${n(r.xp)} XP`)));
+    }
+    // abre a lista já mostrando a patente atual
+    requestAnimationFrame(() => list.querySelector<HTMLElement>('.rank-row.now')?.scrollIntoView({ block: 'center' }));
+    return this.panelShell('Patentes', [hero, h('div', { class: 'rank-body' }, rules, list)], { wide: true });
+  }
+
   // ----- personagens
 
   private charactersPanel(): HTMLElement {
@@ -509,9 +682,15 @@ export class Lobby {
   dispose(): void {
     this.clearTimers();
     removeEventListener('keydown', this.onKey);
+    removeEventListener('storage', this.onStorage);
     this.preview?.dispose();
   }
 }
+
+const TIER_NAMES: Record<string, string> = {
+  recruta: 'Recrutas', soldado: 'Soldados', cabo: 'Cabos e especialistas', sargento: 'Sargentos',
+  subtenente: 'Subtenentes', oficial: 'Oficiais', general: 'Generais',
+};
 
 /** Todos prontos (o dono não precisa marcar). */
 function everyoneReady(r: Room): boolean {

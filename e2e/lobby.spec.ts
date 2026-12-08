@@ -37,11 +37,44 @@ test('lobby: lista de salas e configurações salvas para o jogo', async ({ page
 
   await page.getByRole('button', { name: 'Configurações' }).click();
   await page.getByRole('button', { name: 'Alto' }).click();
-  await page.getByLabel('Apelido').fill('Biel');
-  await page.getByLabel('Apelido').press('Tab');
+  await page.getByRole('textbox', { name: 'Apelido' }).fill('Biel');
+  await page.getByRole('textbox', { name: 'Apelido' }).press('Tab');
   await page.reload();
   await expect(page.locator('.who b')).toHaveText('Biel');
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('sfbr-graficos-v3') ?? '{}'));
   expect(saved.preset).toBe('Alto');
   expect(saved.bloom).toBe(true);
+});
+
+test('lobby: armazém equipa arma e granada e salva na chave que o jogo vai ler', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto('/lobby.html');
+  await page.getByRole('button', { name: 'Armazém', exact: true }).click();
+  await page.getByRole('tab', { name: 'Submetralhadoras' }).click();
+  await page.locator('[data-focus="gun-smg-k5"]').click();
+  await page.getByRole('button', { name: 'EQUIPAR COMO PRINCIPAL' }).click();
+  await page.getByRole('tab', { name: 'Granadas' }).click();
+  await page.locator('[data-focus="gun-gren-smoke"]').click();
+  await page.getByRole('button', { name: 'EQUIPAR NA 2', exact: true }).click();
+  await page.getByRole('button', { name: 'Tirar Granada de fragmentação' }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.loadout-mini b')).toHaveText('Sub K-5');
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('sfbr-equipamento-v1') ?? '{}'));
+  expect(saved).toEqual({ primary: 'smg-k5', secondary: 'pistol', grenades: ['gren-smoke'] });
+  await page.reload();
+  await expect(page.locator('.loadout-mini b')).toHaveText('Sub K-5');
+  expect(errors).toEqual([]);
+});
+
+test('lobby: clicar no nível abre as patentes com a patente atual em destaque', async ({ page }) => {
+  await page.goto('/lobby.html');
+  await page.evaluate(() => localStorage.setItem('sfbr-progresso-v1', JSON.stringify({ xp: 160000, firstWinDay: '', pending: null })));
+  await page.reload();
+  await page.locator('.profile').click();
+  const panel = page.getByRole('dialog', { name: 'Patentes' });
+  await expect(panel).toBeVisible();
+  await expect(panel.locator('.rank-row.now')).toHaveAttribute('data-level', '22');
+  await expect(panel.locator('.rank-row')).toHaveCount(90);
+  await expect(panel.getByText('Como ganhar XP')).toBeVisible();
 });
