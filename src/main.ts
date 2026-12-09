@@ -38,10 +38,17 @@ const $ = (id: string) => document.getElementById(id)!;
 let accountId: string | null = null;
 const ownsData = () => { try { return accountId !== null && localStorage.getItem(OWNER_KEY) === accountId; } catch { return false; } };
 const backToLobby = () => location.replace(($('home') as HTMLAnchorElement).href);
-void accountsApi().then((api) => api.current()).then((a) => {
-  accountId = a?.id ?? null;
-  if (!ownsData()) backToLobby(); // sem login, ou dados de outra conta: o lobby resolve
-}, backToLobby);
+// Uma falha de rede passageira (comum pelo link da internet) não pode expulsar ninguém da partida:
+// tenta de novo algumas vezes antes de mandar de volta ao lobby.
+async function checkAccount(tries = 3): Promise<void> {
+  for (let i = 0; i < tries; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 2000));
+    try { accountId = (await (await accountsApi()).current())?.id ?? null; } catch { accountId = null; }
+    if (ownsData()) return;
+  }
+  backToLobby(); // sem login, ou dados de outra conta: o lobby resolve
+}
+void checkAccount();
 const STORAGE_KEY = 'sfbr-graficos-v3'; // v3: Porto ao anoitecer (novos padrões de luz)
 
 function readStorage() { try { return localStorage.getItem(STORAGE_KEY); } catch { return null; } }

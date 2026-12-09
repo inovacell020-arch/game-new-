@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { awakeTimeout } from '../src/net/client';
 import { GameServer } from '../server/gameServer';
 import { PROTOCOL, parseClientMsg, RECONNECT_GRACE_S, type ClientMsg, type ServerMsg } from '../src/net/protocol';
 import * as THREE from 'three';
@@ -235,5 +236,22 @@ describe('partida online', () => {
     s.clock.add(10 * 60_000 + 10);
     s.g.tick();
     expect(s.a.last('end')?.winner).toBe('draw');
+  });
+});
+
+describe('awakeTimeout (prazo do "tem servidor?")', () => {
+  it('não conta o tempo em que a página ficou travada montando o mapa', () => {
+    vi.useFakeTimers();
+    let t = 0, fired = false;
+    const stop = awakeTimeout(6000, () => { fired = true; }, 250, () => t);
+    // página travada 20 s: o primeiro intervalo só roda depois
+    t += 20_000; vi.advanceTimersByTime(250);
+    expect(fired).toBe(false);
+    // depois disso, 6 s de espera de verdade desistem
+    for (let i = 0; i < 22; i++) { t += 250; vi.advanceTimersByTime(250); }
+    expect(fired).toBe(false);
+    t += 250; vi.advanceTimersByTime(250);
+    expect(fired).toBe(true);
+    stop(); vi.useRealTimers();
   });
 });

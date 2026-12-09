@@ -11,6 +11,8 @@
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { networkInterfaces } from 'node:os';
+import { execFile } from 'node:child_process';
+import { startTunnel } from './tunnel';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { parseClientMsg, PROTOCOL, SNAP_RATE, WS_PATH, type ServerMsg } from '../src/net/protocol';
@@ -124,12 +126,32 @@ console.log('Preparando o mapa Porto...');
 loadMap('porto');
 
 server.listen(PORT, () => {
-  const lan = Object.values(networkInterfaces()).flat().filter((n) => n && n.family === 'IPv4' && !n.internal).map((n) => n!.address);
+  // placas virtuais (WSL, Hyper-V, VirtualBox, VMware, Docker) não servem para o amigo: ficam de fora
+  const virtual = /vethernet|wsl|hyper-v|virtualbox|vmware|docker|vbox|loopback/i;
+  const lan = Object.entries(networkInterfaces())
+    .filter(([name]) => !virtual.test(name))
+    .flatMap(([, list]) => list ?? [])
+    .filter((n) => n.family === 'IPv4' && !n.internal)
+    .map((n) => n.address);
   console.log('\n  ================= STRIKE FORCE BR · SERVIDOR LIGADO =================');
   console.log(`  Neste PC:              http://localhost:${PORT}`);
   for (const ip of lan) console.log(`  Amigo na mesma rede:   http://${ip}:${PORT}`);
   console.log('  Para fechar o servidor: feche esta janela (ou Ctrl+C).');
   console.log('  ======================================================================\n');
+  // iniciar-servidor.bat pede para abrir o navegador só agora, com o servidor pronto
+  if (process.env.SFBR_ABRIR === '1' && process.platform === 'win32') {
+    execFile('cmd', ['/c', 'start', '', `http://localhost:${PORT}`], () => { /* sem navegador: segue */ });
+  }
+  // jogar-pela-internet.bat: cria o link para o amigo de outra casa
+  if (process.env.SFBR_TUNEL) {
+    startTunnel(process.env.SFBR_TUNEL, PORT, (url) => {
+      console.log('\n  ##################### LINK PARA O SEU AMIGO #####################');
+      console.log(`  ${url}`);
+      console.log('  Mande esse link para ele abrir no navegador (funciona em qualquer internet).');
+      console.log('  O link muda toda vez que você abre o servidor e para quando fecha esta janela.');
+      console.log('  ##################################################################\n');
+    });
+  }
 });
 server.on('error', (e: NodeJS.ErrnoException) => {
   if (e.code === 'EADDRINUSE') console.error(`\n  A porta ${PORT} já está em uso. O servidor já está aberto em outra janela?\n`);
