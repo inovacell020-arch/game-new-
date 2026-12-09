@@ -20,7 +20,7 @@ export const MAX_REWIND_MS = 350;
 /** segundos para renascer */
 export const RESPAWN_S = 5;
 /** segundos que o servidor espera alguém voltar (troca de página lobby → jogo) */
-export const RECONNECT_GRACE_S = 25;
+export const RECONNECT_GRACE_S = 60; // folga para PCs lentos montarem o mapa ao trocar do lobby para a partida
 /** fim de partida: tempo e pontos */
 export const MATCH_RULES = { tdm: { minutes: 10, score: 40 }, ffa: { minutes: 10, score: 30 } } as const;
 export type OnlineMode = keyof typeof MATCH_RULES;

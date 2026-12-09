@@ -11,19 +11,33 @@ function readToken(): string | undefined { try { return sessionStorage.getItem(T
 function writeToken(t: string) { try { sessionStorage.setItem(TOKEN_KEY, t); } catch { /* sem armazenamento: perde a vaga ao trocar de página */ } }
 
 /**
- * O servidor do jogo está do outro lado? Desiste em 6 s: a página do jogo monta o mapa
- * travando a tela por alguns segundos, e um prazo curto daria "sem servidor" por engano.
+ * O servidor do jogo está do outro lado? Desiste depois de 6 s esperando de verdade.
+ * O tempo em que a página ficou travada (montando o mapa, compilando sombras) não conta:
+ * num PC mais lento isso passa de 6 s, e o jogo achava que não havia servidor, caía no
+ * login local sem a conta e devolvia o jogador ao lobby ao entrar na partida.
  */
 export async function serverAvailable(): Promise<boolean> {
   if (location.protocol !== 'http:' && location.protocol !== 'https:') return false;
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 6000);
+  const stopWait = awakeTimeout(6000, () => ctl.abort());
   try {
     const r = await fetch('/api/info', { signal: ctl.signal, cache: 'no-store' });
     if (!r.ok) return false;
     const info = await r.json() as { game?: string; protocol?: number };
     return info.game === 'strike-force-br' && info.protocol === PROTOCOL;
-  } catch { return false; } finally { clearTimeout(timer); }
+  } catch { return false; } finally { stopWait(); }
+}
+
+/** chama done() depois de ms de espera em que a página estava livre (pulos maiores que 1 s não contam) */
+export function awakeTimeout(ms: number, done: () => void, step = 250, clock = () => performance.now()): () => void {
+  let waited = 0, last = clock();
+  const timer = setInterval(() => {
+    const now = clock(), gap = now - last;
+    last = now;
+    waited += gap > 1000 ? step : gap;
+    if (waited >= ms) { clearInterval(timer); done(); }
+  }, step);
+  return () => clearInterval(timer);
 }
 
 type Handler = (m: ServerMsg) => void;
